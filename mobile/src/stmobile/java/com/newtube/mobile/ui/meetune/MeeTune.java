@@ -1829,9 +1829,9 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("layout_player_art_pause_shrink", on).apply();
     }
 
-    /** Cover artwork size scale in percent (65..120, default 80). */
+    /** Cover artwork size scale in percent (65..120, default 100). */
     public static int playerArtScale(Context context) {
-        int v = prefs(context).getInt("layout_player_art_scale", 80);
+        int v = prefs(context).getInt("layout_player_art_scale", 100);
         return Math.max(65, Math.min(120, v));
     }
 
@@ -1839,9 +1839,9 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_art_scale", Math.max(65, Math.min(120, pct))).apply();
     }
 
-    /** Cover artwork vertical offset in dp (-48..+48, default 0). */
+    /** Cover artwork vertical offset in dp (-48..+48, default 48). */
     public static int playerArtOffsetDp(Context context) {
-        int v = prefs(context).getInt("layout_player_art_offset", 0);
+        int v = prefs(context).getInt("layout_player_art_offset", 48);
         return Math.max(-48, Math.min(48, v));
     }
 
@@ -2055,9 +2055,9 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_controls_offset", Math.max(0, Math.min(80, dp))).apply();
     }
 
-    /** Controls horizontal side margin in dp (8..44, default 30). */
+    /** Controls horizontal side margin in dp (8..44, default 35). */
     public static int playerSidePadding(Context context) {
-        int v = prefs(context).getInt("layout_player_side_pad", 30);
+        int v = prefs(context).getInt("layout_player_side_pad", 35);
         return Math.max(8, Math.min(44, v));
     }
 
@@ -2065,13 +2065,13 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_side_pad", Math.max(8, Math.min(44, dp))).apply();
     }
 
-    /** Gap between title/lyrics and seek bar in dp (0..36, default 0). */
+    /** Gap between title/lyrics and seek bar in dp (0..36, default 10). */
     public static int playerSeekGapDp(Context context) {
         android.content.SharedPreferences p = prefs(context);
         if (p.contains("layout_player_seek_gap")) {
-            return Math.max(0, Math.min(36, p.getInt("layout_player_seek_gap", 0)));
+            return Math.max(0, Math.min(36, p.getInt("layout_player_seek_gap", 10)));
         }
-        return playerArtStyle(context) != 0 ? 8 : 0;
+        return playerArtStyle(context) != 0 ? 8 : 10;
     }
 
     static void setPlayerSeekGapDp(Context context, int dp) {
@@ -2106,13 +2106,13 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_info_gap", Math.max(0, Math.min(28, dp))).apply();
     }
 
-    /** Gap above bottom action buttons row in dp (0..32, default 15, or 8 in framed mode when unset). */
+    /** Gap above bottom action buttons row in dp (0..32, default 20, or 8 in framed mode when unset). */
     public static int playerBottomGapDp(Context context) {
         android.content.SharedPreferences p = prefs(context);
         if (p.contains("layout_player_bottom_gap")) {
-            return Math.max(0, Math.min(32, p.getInt("layout_player_bottom_gap", 15)));
+            return Math.max(0, Math.min(32, p.getInt("layout_player_bottom_gap", 20)));
         }
-        return playerArtStyle(context) != 0 ? 8 : 15;
+        return playerArtStyle(context) != 0 ? 8 : 20;
     }
 
     static void setPlayerBottomGapDp(Context context, int dp) {
@@ -2129,9 +2129,9 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_title_artist_gap", Math.max(0, Math.min(14, dp))).apply();
     }
 
-    /** Size of header Like & More circular buttons in dp (28..48, default 36). */
+    /** Size of header Like & More circular buttons in dp (28..48, default 40). */
     public static int playerHeaderBtnDp(Context context) {
-        int v = prefs(context).getInt("layout_player_header_btn_dp", 36);
+        int v = prefs(context).getInt("layout_player_header_btn_dp", 40);
         return Math.max(28, Math.min(48, v));
     }
 
@@ -2186,9 +2186,9 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("layout_player_focus_arrow", on).apply();
     }
 
-    /** Inline lyrics max visible lines: 1 (compact single-line, default) or 2. */
+    /** Inline lyrics max visible lines: 1 (compact single-line) or 2 (default). */
     public static int playerInlineLyricsLines(Context context) {
-        int v = prefs(context).getInt("layout_player_inline_lines", 1);
+        int v = prefs(context).getInt("layout_player_inline_lines", 2);
         return v == 1 ? 1 : 2;
     }
 
@@ -2244,9 +2244,9 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_artist_sp", Math.max(11, Math.min(24, sp))).apply();
     }
 
-    /** Title block vertical lift in dp (-24..48, default 0 — lifts title higher over artwork). */
+    /** Title block vertical lift in dp (-24..48, default 15 — lifts title higher over artwork). */
     public static int playerTitleOffset(Context context) {
-        int v = prefs(context).getInt("layout_player_title_offset", 0);
+        int v = prefs(context).getInt("layout_player_title_offset", 15);
         return Math.max(-24, Math.min(48, v));
     }
 
@@ -2274,9 +2274,9 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_inline_align", Math.max(0, Math.min(2, align))).apply();
     }
 
-    /** Exact inline lyrics text size in sp (0 = Auto, else 11..32 sp, default 15 sp). */
+    /** Exact inline lyrics text size in sp (0 = Auto, else 11..32 sp, default 20 sp). */
     public static int playerInlineLyricsSp(Context context) {
-        int v = prefs(context).getInt("layout_player_inline_sp", 15);
+        int v = prefs(context).getInt("layout_player_inline_sp", 20);
         if (v == 0) return 0;
         return Math.max(11, Math.min(32, v));
     }
@@ -2285,9 +2285,9 @@ public final class MeeTune {
         prefs(context).edit().putInt("layout_player_inline_sp", sp <= 10 ? 0 : Math.min(32, sp)).apply();
     }
 
-    /** Inline lyrics top spacing offset in dp (-14..36, default 0). */
+    /** Inline lyrics top spacing offset in dp (-14..36, default -14). */
     public static int playerInlineLyricsGap(Context context) {
-        int v = prefs(context).getInt("layout_player_inline_gap", 0);
+        int v = prefs(context).getInt("layout_player_inline_gap", -14);
         return Math.max(-14, Math.min(36, v));
     }
 

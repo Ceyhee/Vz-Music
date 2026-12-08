@@ -6,7 +6,7 @@
 
 **A dedicated, deeply customizable YouTube Music client for Android.**
 
-[![Version](https://img.shields.io/badge/version-1.6.1-FF0000?style=for-the-badge)](https://github.com/Ceyhee/Vz-Music/releases)
+[![Version](https://img.shields.io/badge/version-1.6.2-FF0000?style=for-the-badge)](https://github.com/Ceyhee/Vz-Music/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ceyhee/Vz-Music)
 [![Media3](https://img.shields.io/badge/Engine-Media3%20ExoPlayer-0A84FF?style=for-the-badge)](https://developer.android.com/media/media3)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)

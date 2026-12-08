@@ -315,8 +315,8 @@ android {
             applicationId "com.vzmusic.android"
             minSdk = 24 // media3 1.10.x floor is 23; 24 = project-wide minimum
             targetSdk = project.ext.targetSdkVersion
-            versionCode 10601
-            versionName "1.6.1"
+            versionCode 10602
+            versionName "1.6.2"
         }
     }
 }
