@@ -1,0 +1,486 @@
+package com.newtube.mobile.ui.playback;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
+import android.view.View;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+/**
+ * MEETUBE(ambient): YouTube's ambient mode. Every couple of seconds a tiny frame is read off the
+ * playing video, box-blurred, saturated, and painted as the watch page's background behind the
+ * title - a soft glow that spreads down from the player and fades into the page colour. New frames
+ * cross-fade in so the glow drifts with the scene instead of jumping.
+ *
+ * <p>In the vertical fullscreen the same frames also fill the black bands above and below the
+ * video ({@link #setFill}): the frame blown up to the whole screen, dimmed, behind the picture.
+ * Both follow the Ambient mode setting (on unless turned off, {@link #isOn}).</p>
+ *
+ * <p>Upright, the status bar above the video takes the colours of its top edge too, YouTube's
+ * ({@link #setBar}).</p>
+ */
+public final class AmbientGlow implements Runnable {
+    private static final int FRAME_W = 48;
+    private static final int FRAME_H = 27;
+    private static final int BLUR_RADIUS = 3;
+    /** Glow speed (issue #367): Instant, Fast, Normal (default, every 2 s), Slow. */
+    private static final long[] INTERVALS_MS = {250, 500, 2000, 4000};
+    private static final long[] FADES_MS = {150, 400, 1200, 2000};
+    private static long INTERVAL_MS = INTERVALS_MS[2];
+    private static long FADE_MS = FADES_MS[2];
+    private static final int GLOW_ALPHA = 210; // ~0.8: YouTube's glow reads strong right under the video
+
+    private static final String PREFS = "meetube_player";
+    private static final String KEY_ON = "ambient_mode";
+
+    private final View mHost;
+    private final TextureView mVideo;
+    private final GlowDrawable mDrawable;
+    private final FillDrawable mFill = new FillDrawable();
+    private final BarDrawable mBar = new BarDrawable();
+    private final GlowDrawable mSideGlow;
+    @Nullable
+    private View mBarHost;
+    @Nullable
+    private View mSideHost;
+    @Nullable
+    private View mFillHost;
+    private boolean mRunning;
+    @Nullable
+    private SurfaceView mSurface;
+    private boolean mCopying;
+    private final Handler mMain = new Handler(Looper.getMainLooper());
+
+    /** Until the user sets it: on in the dark theme, off in the light one (a glow on a white page). */
+    public static boolean isOn(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON,
+                !com.newtube.mobile.ui.common.ThemeMode.isLight(context));
+    }
+
+    /** Shorts: the top and bottom edges sharp and rounded like the sides, instead of fading. Off by default. */
+    public static boolean isShortsSharpEnds(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("shorts_sharp_ends", false);
+    }
+
+    public static void setShortsSharpEnds(Context context, boolean on) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("shorts_sharp_ends", on).apply();
+    }
+
+    /** 0 Instant, 1 Fast, 2 Normal (default), 3 Slow. */
+    public static int speed(Context context) {
+        int speed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("ambient_speed", 2);
+        return speed >= 0 && speed < INTERVALS_MS.length ? speed : 2;
+    }
+
+    public static void setSpeed(Context context, int speed) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("ambient_speed", speed).apply();
+    }
+
+    public static void setOn(Context context, boolean on) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply();
+    }
+
+    AmbientGlow(@NonNull View host, @NonNull TextureView video, int pageColor) {
+        mHost = host;
+        mVideo = video;
+        mDrawable = new GlowDrawable(pageColor, host.getResources().getDisplayMetrics().density);
+        mSideGlow = new GlowDrawable(pageColor, host.getResources().getDisplayMetrics().density);
+        host.setBackground(mDrawable);
+    }
+
+    /**
+     * MEETUBE(issue #6, meetube-tv): {@code column} (the tablet's Up next column beside the video)
+     * glows from its top too, so the light reaches across the whole page; null gives it back
+     * {@code pageColor}.
+     */
+    void setSide(@Nullable View column, int pageColor) {
+        if (column == mSideHost) {
+            return;
+        }
+        if (mSideHost != null) {
+            mSideHost.setBackgroundColor(pageColor);
+        }
+        mSideHost = column;
+        if (column != null) {
+            column.setBackground(mSideGlow);
+        }
+    }
+
+    void start() {
+        int speed = speed(mHost.getContext()); // a speed picked mid-video applies from the next frame
+        INTERVAL_MS = INTERVALS_MS[speed];
+        FADE_MS = FADES_MS[speed];
+        if (!mRunning) {
+            mRunning = true;
+            mHost.post(this);
+        }
+    }
+
+    void stop() {
+        mRunning = false;
+        mHost.removeCallbacks(this);
+    }
+
+    /** {@code area} (the video box) gets the ambient fill as its background; null gives it back black. */
+    void setFill(@Nullable View area) {
+        if (area == mFillHost) {
+            return;
+        }
+        if (mFillHost != null) {
+            mFillHost.setBackgroundColor(Color.BLACK);
+        }
+        mFillHost = area;
+        if (area != null) {
+            area.setBackground(mFill);
+            if (mRunning) {
+                mHost.removeCallbacks(this);
+                mHost.post(this); // a frame now, not in up to two seconds
+            }
+        }
+    }
+
+    /**
+     * {@code content} (the page under the status bar, padded clear of it) paints its top padding
+     * with the video's top edge; null takes it off. Nothing shows where the page has no top padding
+     * (sideways, vertical fullscreen, Shorts: the video runs under the bar there).
+     */
+    void setBar(@Nullable View content) {
+        if (mBarHost != null) {
+            mBarHost.setBackground(null);
+        }
+        mBarHost = content;
+        if (content != null) {
+            content.setBackground(mBar);
+        }
+    }
+
+    @Override
+    public void run() {
+        if (!mRunning) {
+            return;
+        }
+        boolean fill = mFillHost != null && mFillHost.isShown();
+        boolean side = mSideHost != null && mSideHost.isShown();
+        if (mHost.isShown() || fill || side) {
+            if (mSurface != null) {
+                copySurface(mSurface);
+            } else if (mVideo.isAvailable()) {
+                show(mVideo.getBitmap(FRAME_W, FRAME_H));
+            }
+        }
+        mHost.postDelayed(this, INTERVAL_MS);
+    }
+
+    /**
+     * The video draws into this SurfaceView instead of the texture (HDR or above 30 fps, issue
+     * #259; most live streams are 60 fps): the texture stops getting frames, so read this one.
+     * Null: back to the texture.
+     */
+    void setSurface(@Nullable SurfaceView surface) {
+        mSurface = surface;
+    }
+
+    private void copySurface(SurfaceView surface) {
+        if (mCopying || !surface.getHolder().getSurface().isValid()) {
+            return;
+        }
+        mCopying = true;
+        Bitmap frame = Bitmap.createBitmap(FRAME_W, FRAME_H, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(surface, frame, result -> {
+                mCopying = false;
+                if (mRunning && result == PixelCopy.SUCCESS) {
+                    show(frame);
+                }
+            }, mMain);
+        } catch (IllegalArgumentException e) { // the surface went away in between
+            mCopying = false;
+        }
+    }
+
+    private void show(@Nullable Bitmap frame) {
+        if (frame != null) {
+            blur(frame);
+            mDrawable.push(frame);
+            mSideGlow.push(frame);
+            mFill.push(frame);
+            mBar.push(frame);
+            // The short's side glow takes the colours down its left and right edges.
+            int[] left = new int[EDGE_ROWS], right = new int[EDGE_ROWS];
+            for (int i = 0; i < EDGE_ROWS; i++) {
+                int y = Math.round(i * (FRAME_H - 1) / (float) (EDGE_ROWS - 1));
+                left[i] = (GLOW_ALPHA << 24) | (frame.getPixel(1, y) & 0xFFFFFF);
+                right[i] = (GLOW_ALPHA << 24) | (frame.getPixel(FRAME_W - 2, y) & 0xFFFFFF);
+            }
+            sEdgeLeft = left;
+            sEdgeRight = right;
+            if (mFillHost != null) mFillHost.invalidate();
+        }
+    }
+
+    private static final int EDGE_ROWS = 6;
+    /** The video's colours down its left and right edges, top to bottom; null before a frame. */
+    @Nullable static volatile int[] sEdgeLeft;
+    @Nullable static volatile int[] sEdgeRight;
+
+    /** MEETUBE(playlist page): shared tiny-bitmap box blur for ambient video frames and playlist covers. */
+    public static void blur(Bitmap bitmap) {
+        int w = bitmap.getWidth();
+        int h = bitmap.getHeight();
+        int[] px = new int[w * h];
+        int[] tmp = new int[w * h];
+        bitmap.getPixels(px, 0, w, 0, 0, w, h);
+        for (int pass = 0; pass < 2; pass++) {
+            boxPass(px, tmp, w, h, 1, w);  // horizontal
+            boxPass(tmp, px, h, w, w, 1);  // vertical
+        }
+        bitmap.setPixels(px, 0, w, 0, 0, w, h);
+    }
+
+    /** Blurs `lines` lines of `len` pixels; `step` walks a line, `stride` jumps between lines. */
+    private static void boxPass(int[] src, int[] dst, int len, int lines, int step, int stride) {
+        for (int line = 0; line < lines; line++) {
+            int base = line * stride;
+            for (int i = 0; i < len; i++) {
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int k = Math.max(0, i - BLUR_RADIUS); k <= Math.min(len - 1, i + BLUR_RADIUS); k++) {
+                    int c = src[base + k * step];
+                    r += (c >> 16) & 0xFF;
+                    g += (c >> 8) & 0xFF;
+                    b += c & 0xFF;
+                    n++;
+                }
+                dst[base + i * step] = 0xFF000000 | (r / n << 16) | (g / n << 8) | (b / n);
+            }
+        }
+    }
+
+    /** The fill: the frame stretched over the whole video box, dimmed, under the picture. */
+    private static final class FillDrawable extends Drawable {
+        private final Paint mFrame = new Paint(Paint.FILTER_BITMAP_FLAG);
+        @Nullable private Bitmap mCurrent;
+        @Nullable private Bitmap mPrevious;
+        private float mMix = 1f;
+        private ValueAnimator mFadeIn;
+
+        FillDrawable() {
+            ColorMatrix look = new ColorMatrix();
+            look.setSaturation(1.5f);
+            ColorMatrix dim = new ColorMatrix();
+            dim.setScale(0.6f, 0.6f, 0.6f, 1f);
+            look.postConcat(dim);
+            mFrame.setColorFilter(new ColorMatrixColorFilter(look));
+        }
+
+        void push(Bitmap frame) {
+            mPrevious = mCurrent;
+            mCurrent = frame;
+            if (mFadeIn != null) {
+                mFadeIn.cancel();
+            }
+            mFadeIn = ValueAnimator.ofFloat(0f, 1f).setDuration(FADE_MS);
+            mFadeIn.addUpdateListener(a -> {
+                mMix = (float) a.getAnimatedValue();
+                invalidateSelf();
+            });
+            mFadeIn.start();
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            // Its own box only: the video area does not clip its children's parent (clipChildren
+            // off), so a whole-canvas fill blacked out the comments beside a landscape video.
+            int save = canvas.save();
+            canvas.clipRect(getBounds());
+            canvas.drawColor(Color.BLACK);
+            if (mCurrent != null) {
+                if (mPrevious != null && mMix < 1f) {
+                    mFrame.setAlpha(Math.round(255 * (1f - mMix)));
+                    canvas.drawBitmap(mPrevious, null, getBounds(), mFrame);
+                }
+                mFrame.setAlpha(Math.round(255 * mMix));
+                canvas.drawBitmap(mCurrent, null, getBounds(), mFrame);
+            }
+            canvas.restoreToCount(save);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.OPAQUE;
+        }
+    }
+
+    /** The status bar band: the frame's top rows stretched across the host's top padding. */
+    private final class BarDrawable extends Drawable {
+        private final Paint mFrame = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Rect mSource = new Rect();
+        private final Rect mBand = new Rect();
+        @Nullable private Bitmap mCurrent;
+        @Nullable private Bitmap mPrevious;
+        private float mMix = 1f;
+        private ValueAnimator mFadeIn;
+        private int mAlpha = 255; // the swipe down to the mini player fades it with the page
+
+        BarDrawable() {
+            ColorMatrix saturate = new ColorMatrix();
+            saturate.setSaturation(1.6f); // the glow under the video's look, so the two read as one
+            mFrame.setColorFilter(new ColorMatrixColorFilter(saturate));
+        }
+
+        void push(Bitmap frame) {
+            mPrevious = mCurrent;
+            mCurrent = frame;
+            if (mFadeIn != null) {
+                mFadeIn.cancel();
+            }
+            mFadeIn = ValueAnimator.ofFloat(0f, 1f).setDuration(mPrevious == null ? FADE_MS / 2 : FADE_MS);
+            mFadeIn.addUpdateListener(a -> {
+                mMix = (float) a.getAnimatedValue();
+                invalidateSelf();
+            });
+            mFadeIn.start();
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            if (mAlpha == 0) {
+                return;
+            }
+            canvas.drawColor(mAlpha << 24);
+            int top = mBarHost != null ? mBarHost.getPaddingTop() : 0;
+            if (mCurrent == null || top <= 0) {
+                return;
+            }
+            Rect bounds = getBounds();
+            mBand.set(bounds.left, bounds.top, bounds.right, bounds.top + top);
+            mSource.set(0, 0, FRAME_W, FRAME_H / 4); // the top quarter: what the bar sits on
+            if (mPrevious != null && mMix < 1f) {
+                mFrame.setAlpha(Math.round(GLOW_ALPHA * (1f - mMix) * mAlpha / 255f));
+                canvas.drawBitmap(mPrevious, mSource, mBand, mFrame);
+            }
+            mFrame.setAlpha(Math.round(GLOW_ALPHA * mMix * mAlpha / 255f));
+            canvas.drawBitmap(mCurrent, mSource, mBand, mFrame);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            if (mAlpha != alpha) {
+                mAlpha = alpha;
+                invalidateSelf();
+            }
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** The glow: the frame scaled to the page's width, faded out into the page colour below. */
+    private static final class GlowDrawable extends Drawable {
+        private final Paint mFrame = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Paint mFade = new Paint();
+        private final Rect mFrameRect = new Rect();
+        private final int mPageColor;
+        private final float mDensity;
+        @Nullable private Bitmap mCurrent;
+        @Nullable private Bitmap mPrevious;
+        private float mMix = 1f;
+        private ValueAnimator mFadeIn;
+
+        GlowDrawable(int pageColor, float density) {
+            mPageColor = pageColor;
+            mDensity = density;
+            ColorMatrix saturate = new ColorMatrix();
+            saturate.setSaturation(1.6f);
+            mFrame.setColorFilter(new ColorMatrixColorFilter(saturate));
+        }
+
+        void push(Bitmap frame) {
+            mPrevious = mCurrent;
+            mCurrent = frame;
+            if (mFadeIn != null) {
+                mFadeIn.cancel();
+            }
+            mFadeIn = ValueAnimator.ofFloat(0f, 1f).setDuration(mPrevious == null ? FADE_MS / 2 : FADE_MS);
+            mFadeIn.addUpdateListener(a -> {
+                mMix = (float) a.getAnimatedValue();
+                invalidateSelf();
+            });
+            mFadeIn.start();
+        }
+
+        @Override
+        protected void onBoundsChange(@NonNull Rect bounds) {
+            // The glow reaches ~420dp down (the design's 620px at 390 wide is ~1.6 widths, capped).
+            int height = Math.min(Math.round(bounds.width() * 1.1f), Math.round(420 * mDensity));
+            mFrameRect.set(bounds.left - Math.round(30 * mDensity), bounds.top,
+                    bounds.right + Math.round(30 * mDensity), bounds.top + height);
+            int page = mPageColor & 0x00FFFFFF;
+            mFade.setShader(new LinearGradient(0, mFrameRect.top, 0, mFrameRect.bottom,
+                    new int[] {page, page | 0x59000000, mPageColor},
+                    new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            canvas.drawColor(mPageColor);
+            if (mCurrent == null) {
+                return;
+            }
+            canvas.save();
+            canvas.clipRect(getBounds());
+            if (mPrevious != null && mMix < 1f) {
+                mFrame.setAlpha(Math.round(GLOW_ALPHA * (1f - mMix)));
+                canvas.drawBitmap(mPrevious, null, mFrameRect, mFrame);
+            }
+            mFrame.setAlpha(Math.round(GLOW_ALPHA * mMix));
+            canvas.drawBitmap(mCurrent, null, mFrameRect, mFrame);
+            canvas.drawRect(mFrameRect, mFade);
+            canvas.restore();
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.OPAQUE;
+        }
+    }
+}

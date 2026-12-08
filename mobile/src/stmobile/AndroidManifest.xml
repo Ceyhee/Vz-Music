@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Vz Music standalone manifest overlay (YouTube Music only).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools"
+          tools:ignore="UnsupportedTvHardware">
+
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false"
+        tools:replace="android:required" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false"
+        tools:replace="android:required" />
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- Remove unused TV permissions inherited from base modules -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACTION_MANAGE_OVERLAY_PERMISSION" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.QUICKBOOT_POWERON" tools:node="remove" />
+
+    <application
+        android:name="com.newtube.mobile.MobileMainApplication"
+        android:theme="@style/Theme.NewTube"
+        android:icon="@mipmap/app_icon"
+        android:roundIcon="@mipmap/app_icon"
+        tools:replace="android:name,android:theme,android:icon">
+
+        <receiver
+            android:name="com.liskovsoft.smartyoutubetv2.common.misc.RemoteControlReceiver"
+            tools:node="remove" />
+
+        <!-- Launcher routing activity: launcher icon lives on the single alias below -->
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity"
+            android:launchMode="singleTop"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|uiMode"
+            android:theme="@style/Theme.MeeTube.Splash"
+            tools:replace="android:launchMode,android:configChanges">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+
+        <!-- Standalone YouTube Music external router: ONLY music.youtube.com links and text shares -->
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.tv.ui.main.IntentRouterActivity"
+            android:exported="true"
+            android:taskAffinity=":router"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|uiMode"
+            android:screenOrientation="unspecified"
+            tools:replace="android:configChanges">
+            <intent-filter tools:node="removeAll" />
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="music.youtube.com" />
+                <data android:pathPattern=".*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Single standalone Vz Music launcher entry (authentic YouTube Music icon) -->
+        <activity-alias
+            android:name="com.newtube.mobile.icon.Default"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/app_icon"
+            android:roundIcon="@mipmap/app_icon"
+            android:targetActivity="com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Vz Music root screen (Home / Explore / Library / Search / Settings) -->
+        <activity
+            android:name="com.newtube.mobile.ui.meetune.MeeTuneActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden|uiMode"
+            android:screenOrientation="unspecified"
+            android:windowSoftInputMode="adjustNothing"
+            android:theme="@style/Theme.NewTube" />
+
+        <!-- Audio & music-video player -->
+        <activity
+            android:name="com.newtube.mobile.ui.playback.MobilePlaybackActivity"
+            android:enableOnBackInvokedCallback="true"
+            tools:targetApi="33"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden|uiMode"
+            android:screenOrientation="user"
+            android:theme="@style/Theme.NewTube.Player" />
+
+        <!-- Background music playback foreground service & media buttons -->
+        <service
+            android:name="com.newtube.mobile.ui.playback.MobilePlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name="com.newtube.mobile.ui.playback.MobilePlaybackService$MediaButtons"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Vz Music home screen widgets (cover card & glass pill) -->
+        <receiver
+            android:name="com.newtube.mobile.ui.meetune.MeeTuneWidget$Square"
+            android:label="@string/meetune_widget_square"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_meetune_square_info" />
+        </receiver>
+        <receiver
+            android:name="com.newtube.mobile.ui.meetune.MeeTuneWidget$Pill"
+            android:label="@string/meetune_widget_pill"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_meetune_pill_info" />
+        </receiver>
+
+        <!-- Cast session foreground service -->
+        <service
+            android:name="com.newtube.mobile.casting.CastSessionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Song download foreground service & folder picker -->
+        <service
+            android:name="com.newtube.mobile.downloads.MobileDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <activity
+            android:name="com.newtube.mobile.downloads.DownloadFolderActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Dialog & sign-in hosts used by Vz Music -->
+        <activity
+            android:name="com.newtube.mobile.ui.dialog.MobileAppDialogActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden|uiMode"
+            android:screenOrientation="unspecified"
+            android:theme="@style/Theme.NewTube.Dialog" />
+
+        <activity
+            android:name="com.newtube.mobile.ui.signin.MobileSignInActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden|uiMode"
+            android:screenOrientation="unspecified"
+            android:theme="@style/Theme.NewTube" />
+
+        <activity
+            android:name="com.newtube.mobile.ui.signin.MobileWebSignInActivity"
+            android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.NewTube" />
+
+        <service
+            android:name="com.newtube.mobile.ui.signin.MobileSignInKeepaliveService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <activity
+            android:name="com.newtube.mobile.ui.webbrowser.MobileWebBrowserActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection|keyboardHidden|uiMode"
+            android:screenOrientation="unspecified"
+            android:theme="@style/Theme.NewTube.Dialog" />
+
+    </application>
+
+</manifest>

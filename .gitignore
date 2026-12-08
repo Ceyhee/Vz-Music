@@ -1,0 +1,45 @@
+# Build outputs & Android artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+build/
+**/build/
+bin/
+gen/
+dist/
+releases/
+
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+
+# Local machine & IDE config
+local.properties
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+
+# Signing & secrets (never commit)
+keystore.properties
+*.jks
+*.keystore
+google-services.json
+fabric.properties
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.hprof
+*.log
+*.bak
+*.tmp
+*.7z
+tmp/
+captures/
+__pycache__/

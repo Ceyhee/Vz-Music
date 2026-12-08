@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest a new customization option, theme, or feature for Vz Music
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Describe the feature or customization you would like to see in Vz Music.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional Context or Mockups
+      description: Add any screenshots, references, or layout details.
