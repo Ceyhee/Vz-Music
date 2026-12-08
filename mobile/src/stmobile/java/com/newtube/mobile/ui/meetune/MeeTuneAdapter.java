@@ -105,6 +105,7 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         mRows.addAll(rows);
         if (old > 1) notifyItemRangeRemoved(1, old - 1);
         if (rows.size() > 1) notifyItemRangeInserted(1, rows.size() - 1);
+        resolveMissingDurations(rows);
     }
 
     /** Hairlines between a list's songs, from under their titles. */
@@ -140,12 +141,32 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         int at = mRows.size();
         mRows.addAll(rows);
         notifyItemRangeInserted(at, rows.size());
+        resolveMissingDurations(rows);
     }
 
     void setRows(List<Row> rows) {
         mRows.clear();
         mRows.addAll(rows);
         notifyDataSetChanged();
+        resolveMissingDurations(rows);
+    }
+
+    private void resolveMissingDurations(List<Row> rows) {
+        if (mList == null || rows == null || rows.isEmpty()) return;
+        List<MusicApi.Item> playable = new ArrayList<>();
+        for (Row r : rows) {
+            if (r == null) continue;
+            if (r.item != null && r.item.playable()) playable.add(r.item);
+            if (r.shelf != null) {
+                for (MusicApi.Item it : r.shelf.items) {
+                    if (it != null && it.playable()) playable.add(it);
+                }
+            }
+        }
+        if (playable.isEmpty()) return;
+        MeeTune.resolveDurations(mList.getContext(), playable, () -> {
+            if (!mRows.isEmpty()) notifyItemRangeChanged(0, mRows.size(), DURATION);
+        });
     }
 
     /** Shelves to rows. {@code vertical}: songs list down the page (album, playlist, search). */
@@ -243,7 +264,7 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             List<MusicApi.Item> playable = new ArrayList<>();
             for (MusicApi.Item item : shelf.items) {
                 if (!item.playable()) continue;
-                if (item.artist != null) item.subtitle = item.artist;
+                if (!item.fullVideo && item.artist != null) item.subtitle = item.artist;
                 playable.add(item);
             }
             if (shelf.title != null && !shelf.title.isEmpty()) {
@@ -360,6 +381,18 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             }
             return;
         }
+        if (payloads.contains(DURATION)) { // Durations arrived in background: update labels in place without reloading covers
+            Row row = mRows.get(position);
+            if ((row.type == SONG || row.type == TOP) && row.item != null) {
+                bindDuration(holder.itemView, row.item);
+            } else if (row.type == CAROUSEL && holder.itemView instanceof RecyclerView) {
+                RecyclerView nested = (RecyclerView) holder.itemView;
+                if (nested.getAdapter() != null) {
+                    nested.getAdapter().notifyItemRangeChanged(0, nested.getAdapter().getItemCount(), DURATION);
+                }
+            }
+            return;
+        }
         super.onBindViewHolder(holder, position, payloads);
     }
 
@@ -376,8 +409,10 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 strapline.setVisibility(showSub && row.shelf.strapline != null ? View.VISIBLE : View.GONE);
                 TextView more = view.findViewById(R.id.meetune_shelf_more);
                 // A songs shelf with nothing more to show (Quick picks): Play all, then its radio plays on (#329).
-                boolean playAll = row.shelf.moreBrowseId == null && row.shelf.items.size() > 1 && row.shelf.allSongs();
-                more.setVisibility(row.shelf.moreBrowseId != null || playAll ? View.VISIBLE : View.GONE);
+                boolean playAll = row.shelf.moreBrowseId == null && row.shelf.moreSearchParams == null
+                        && row.shelf.items.size() > 1 && row.shelf.allSongs();
+                more.setVisibility(row.shelf.moreBrowseId != null || row.shelf.moreSearchParams != null || playAll
+                        ? View.VISIBLE : View.GONE);
                 more.setText(playAll ? R.string.mobile_playlist_play_all : R.string.meetune_show_all);
                 more.setOnClickListener(v -> {
                     if (playAll) mHost.playAll(row.shelf.items); else mHost.showAll(row.shelf);
@@ -589,11 +624,7 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         TextView subtitle = view.findViewById(R.id.meetune_subtitle);
         ImageView art = view.findViewById(R.id.meetune_art);
         if (title != null) title.setText(item.title);
-        if (subtitle != null) {
-            boolean showSub = MeeTune.shelfSubtitles(view.getContext());
-            subtitle.setText(item.subtitle);
-            subtitle.setVisibility(!showSub || item.subtitle == null || item.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
-        }
+        bindDuration(view, item);
         View badge = view.findViewById(R.id.meetune_explicit);
         if (badge != null) badge.setVisibility(item.explicit ? View.VISIBLE : View.GONE);
         View card = view.findViewById(R.id.meetune_art_card);
@@ -667,6 +698,34 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 
     /** Rebinds only a row's download progress (its subtitle and cover), not its cover image. */
     static final Object PROGRESS = new Object();
+    /** Rebinds only duration labels when batch-resolved durations land, with zero flicker. */
+    static final Object DURATION = new Object();
+
+    /** Binds duration on every song/video layout (dedicated column when present, or cleanly appended to card subtitle). */
+    private static void bindDuration(View view, MusicApi.Item item) {
+        if ((item.duration == null || item.duration.isEmpty()) && item.videoId != null) {
+            String cached = MeeTune.knownDuration(item.videoId);
+            if (cached != null) item.duration = cached;
+        }
+        TextView length = view.findViewById(R.id.meetune_duration);
+        TextView subtitle = view.findViewById(R.id.meetune_subtitle);
+        boolean hasDur = item.duration != null && !item.duration.isEmpty();
+        if (length != null) {
+            length.setText(item.duration);
+            length.setVisibility(hasDur ? View.VISIBLE : View.GONE);
+        }
+        if (subtitle != null) {
+            boolean showSub = MeeTune.shelfSubtitles(view.getContext());
+            String sub = item.subtitle;
+            // On square cards/tiles without a dedicated duration column, append duration to the subtitle cleanly.
+            if (length == null && hasDur && item.playable()) {
+                if (sub == null || sub.isEmpty()) sub = item.duration;
+                else if (!sub.endsWith(item.duration)) sub = sub + " · " + item.duration;
+            }
+            subtitle.setText(sub);
+            subtitle.setVisibility(!showSub || sub == null || sub.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+    }
 
     /** A download still coming: its cover frosted (blurred) with how far and how fast over it. */
     /**
@@ -856,6 +915,24 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 }
             }
             return new RecyclerView.ViewHolder(view) { };
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position, @NonNull List<Object> payloads) {
+            if (payloads.contains(DURATION)) {
+                View view = holder.itemView;
+                if (mRow.style == COLUMNS) {
+                    LinearLayout column = (LinearLayout) view;
+                    for (int i = 0; i < 4; i++) {
+                        int index = position * 4 + i;
+                        if (index < mItems.size()) bindDuration(column.getChildAt(i), mItems.get(index));
+                    }
+                } else if (!mDial && mRow.style != MOODS && position < mItems.size()) {
+                    bindDuration(view, mItems.get(position));
+                }
+                return;
+            }
+            super.onBindViewHolder(holder, position, payloads);
         }
 
         @Override

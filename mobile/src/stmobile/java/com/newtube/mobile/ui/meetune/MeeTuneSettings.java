@@ -160,12 +160,124 @@ final class MeeTuneSettings {
         if (mActivity instanceof MeeTuneActivity) section(card, R.drawable.ic_settings_backup, LIBRARY);
         section(card, R.drawable.ic_nav_downloads_outline, DOWNLOADS);
         section(card, R.drawable.ic_settings_customize, WIDGETS);
+        card.addView(divider());
+        addClearCacheRow(card);
 
         header(R.string.meetune_set_group_music);
         card = card();
         section(card, R.drawable.ic_settings_audio, SOUND);
         section(card, R.drawable.ic_settings_quality, STREAMING);
         section(card, R.drawable.ic_meetune_video, CANVAS);
+    }
+
+    /** Displays total cache size (audio, images, canvas loops) and clears all caches on tap. */
+    private void addClearCacheRow(LinearLayout card) {
+        TextView[] summaryRef = new TextView[1];
+        View item = row(card, R.drawable.ic_meetune_broom, getString(R.string.meetune_clear_cache),
+                getString(R.string.meetune_clear_cache_calculating), null, false, v -> {
+                    Context app = mActivity.getApplicationContext();
+                    MeeTune.run(mActivity, () -> {
+                        long before = computeCacheBytes(app);
+                        clearAllCaches(app);
+                        return before;
+                    }, (cleared, err) -> {
+                        com.bumptech.glide.Glide.get(app).clearMemory();
+                        if (summaryRef[0] != null) summaryRef[0].setText("0 B");
+                        if (cleared != null && cleared > 0) {
+                            MobileSnackbar.show(mActivity, mActivity.getString(R.string.meetune_clear_cache_done, formatBytes(cleared)), null, null);
+                        } else {
+                            MobileSnackbar.show(mActivity, R.string.meetune_clear_cache_empty);
+                        }
+                    });
+                });
+        summaryRef[0] = item.findViewById(R.id.settings_row_summary);
+        Context app = mActivity.getApplicationContext();
+        MeeTune.run(mActivity, () -> computeCacheBytes(app), (bytes, err) -> {
+            if (summaryRef[0] != null && bytes != null) {
+                summaryRef[0].setText(formatBytes(bytes));
+            }
+        });
+    }
+
+    private static long computeCacheBytes(Context app) {
+        long total = dirSize(app.getCacheDir());
+        java.io.File ext = app.getExternalCacheDir();
+        if (ext != null && !ext.equals(app.getCacheDir())) total += dirSize(ext);
+        java.io.File mediaDir = com.newtube.mobile.player.Media3PlayerCache.dir(app);
+        if (mediaDir != null && !isChildOf(mediaDir, app.getCacheDir()) && (ext == null || !isChildOf(mediaDir, ext))) {
+            total += dirSize(mediaDir);
+        }
+        return total;
+    }
+
+    private static void clearAllCaches(Context app) {
+        try {
+            com.newtube.mobile.player.Media3PlayerCache.clear(app);
+        } catch (Throwable ignored) {
+        }
+        try {
+            com.bumptech.glide.Glide.get(app).clearDiskCache();
+        } catch (Throwable ignored) {
+        }
+        try {
+            app.getSharedPreferences("meetune_cached", Context.MODE_PRIVATE).edit().clear().apply();
+        } catch (Throwable ignored) {
+        }
+        MeeTuneCanvas.clearMisses();
+        java.io.File mediaDir = com.newtube.mobile.player.Media3PlayerCache.dir(app);
+        deleteChildren(app.getCacheDir(), mediaDir);
+        java.io.File ext = app.getExternalCacheDir();
+        if (ext != null) deleteChildren(ext, mediaDir);
+    }
+
+    private static boolean isChildOf(java.io.File child, @Nullable java.io.File parent) {
+        if (parent == null) return false;
+        try {
+            String cp = child.getCanonicalPath();
+            String pp = parent.getCanonicalPath();
+            return cp.equals(pp) || cp.startsWith(pp + java.io.File.separator);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static long dirSize(@Nullable java.io.File file) {
+        if (file == null || !file.exists()) return 0;
+        if (file.isFile()) return file.length();
+        java.io.File[] children = file.listFiles();
+        if (children == null) return 0;
+        long sum = 0;
+        for (java.io.File c : children) sum += dirSize(c);
+        return sum;
+    }
+
+    private static void deleteChildren(@Nullable java.io.File dir, @Nullable java.io.File skipDir) {
+        if (dir == null || !dir.isDirectory()) return;
+        java.io.File[] children = dir.listFiles();
+        if (children == null) return;
+        for (java.io.File c : children) {
+            if (skipDir != null && c.equals(skipDir)) continue;
+            deleteTree(c);
+        }
+    }
+
+    private static void deleteTree(java.io.File f) {
+        if (f.isDirectory()) {
+            java.io.File[] children = f.listFiles();
+            if (children != null) {
+                for (java.io.File c : children) deleteTree(c);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes <= 0) return "0 B";
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        if (bytes < 1024L * 1024 * 1024) return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        return String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 
     /**
@@ -381,12 +493,16 @@ final class MeeTuneSettings {
         LinearLayout card = card();
         tip(card, R.drawable.ic_meetune_album, getString(R.string.meetune_canvas_covers),
                 getString(R.string.meetune_canvas_covers_summary), MeeTuneCanvas.covers(mActivity), false,
-                v -> MeeTuneCanvas.setCovers(mActivity, !MeeTuneCanvas.covers(mActivity)));
+                v -> {
+                    MeeTuneCanvas.setCovers(mActivity, !MeeTuneCanvas.covers(mActivity));
+                    MeeTuneCanvas.clearMisses();
+                });
         card.addView(divider());
         boolean loops = MeeTuneCanvas.videoLoops(mActivity);
         tip(card, R.drawable.ic_meetune_video, getString(R.string.meetune_canvas_video),
                 getString(R.string.meetune_canvas_video_summary), loops, false, v -> {
                     MeeTuneCanvas.setVideoLoops(mActivity, !loops);
+                    MeeTuneCanvas.clearMisses();
                     rebuild(); // its two rows below come and go with it
                 });
         if (loops) {
@@ -882,13 +998,26 @@ final class MeeTuneSettings {
                     rebuild();
                 }));
         card.addView(divider());
+        LinearLayout chipsScrollSub = new LinearLayout(mActivity);
+        chipsScrollSub.setOrientation(LinearLayout.VERTICAL);
+        chipsScrollSub.addView(divider());
+        tip(chipsScrollSub, R.drawable.ic_nav_home, getString(R.string.meetune_cust_home_chips_scroll),
+                getString(R.string.meetune_cust_home_chips_scroll_summary),
+                MeeTune.homeChipsOnScroll(mActivity), false, v -> {
+                    MeeTune.setHomeChipsOnScroll(mActivity, !MeeTune.homeChipsOnScroll(mActivity));
+                    refreshChrome();
+                });
+        chipsScrollSub.setVisibility(MeeTune.homeChips(mActivity) ? View.VISIBLE : View.GONE);
         tip(card, R.drawable.ic_nav_home, getString(R.string.meetune_cust_home_chips),
                 getString(R.string.meetune_cust_home_chips_summary),
                 MeeTune.homeChips(mActivity), false, v -> {
-                    MeeTune.setHomeChips(mActivity, !MeeTune.homeChips(mActivity));
+                    boolean next = !MeeTune.homeChips(mActivity);
+                    MeeTune.setHomeChips(mActivity, next);
+                    toggleSub(chipsScrollSub, next);
                     refreshChrome();
                     invalidateFeeds();
                 });
+        card.addView(chipsScrollSub);
     }
 
     /** Category 3: Home, Explore, and Library feed layout (Speed dial, cover radius, card size, grid columns). */
@@ -1657,6 +1786,31 @@ final class MeeTuneSettings {
                     MeeTune.setMiniCompact(mActivity, !MeeTune.miniCompact(mActivity));
                     refreshChrome();
                 });
+        card.addView(divider());
+        tip(card, R.drawable.ic_sheet_close, getString(R.string.meetune_cust_mini_close),
+                getString(R.string.meetune_cust_mini_close_summary),
+                MeeTune.miniCloseButton(mActivity), false, v -> {
+                    MeeTune.setMiniCloseButton(mActivity, !MeeTune.miniCloseButton(mActivity));
+                    refreshChrome();
+                });
+        card.addView(divider());
+        String[] progressStyles = {getString(R.string.meetune_cust_mini_progress_ytm),
+                getString(R.string.meetune_cust_mini_progress_neon),
+                getString(R.string.meetune_cust_mini_progress_bar),
+                getString(R.string.meetune_cust_mini_progress_off)};
+        int curProgStyle = MeeTune.miniProgressStyle(mActivity);
+        row(card, R.drawable.ic_meetune_play, getString(R.string.meetune_cust_mini_progress),
+                progressStyles[curProgStyle], null, true,
+                v -> choose(getString(R.string.meetune_cust_mini_progress), progressStyles, null, curProgStyle, picked -> {
+                    MeeTune.setMiniProgressStyle(mActivity, picked);
+                    refreshChrome();
+                }));
+        card.addView(divider());
+        tip(card, R.drawable.ic_mobile_tune, getString(R.string.meetune_cust_mini_swipe_dismiss),
+                getString(R.string.meetune_cust_mini_swipe_dismiss_summary),
+                MeeTune.miniSwipeDismiss(mActivity), false, v -> {
+                    MeeTune.setMiniSwipeDismiss(mActivity, !MeeTune.miniSwipeDismiss(mActivity));
+                });
     }
 
     /** Category 7: Glow effects, loading spinner, launch animation, haptics, refresh sound, and high refresh rate. */
@@ -1677,14 +1831,16 @@ final class MeeTuneSettings {
                 () -> com.newtube.mobile.ui.search.GlowEditText.enabled(mActivity));
         card.addView(divider());
 
-        String[] loaderKeys = {com.newtube.mobile.ui.common.Loader.NEON, com.newtube.mobile.ui.common.Loader.FROSTED,
-                com.newtube.mobile.ui.common.Loader.COOKIE, com.newtube.mobile.ui.common.Loader.FROSTED_COOKIE,
-                com.newtube.mobile.ui.common.Loader.LIQUID_RING, com.newtube.mobile.ui.common.Loader.GLASS_ORB,
-                com.newtube.mobile.ui.common.Loader.MORPHING_BLOB, com.newtube.mobile.ui.common.Loader.GLASS_ORBIT};
-        String[] loaderNames = {getString(R.string.mobile_loader_neon), getString(R.string.mobile_loader_frosted),
-                getString(R.string.mobile_loader_cookie), getString(R.string.mobile_loader_frosted_cookie),
-                getString(R.string.mobile_loader_liquid_ring), getString(R.string.mobile_loader_glass_orb),
-                getString(R.string.mobile_loader_morphing_blob), getString(R.string.mobile_loader_glass_orbit)};
+        String[] loaderKeys = {com.newtube.mobile.ui.common.Loader.YTM, com.newtube.mobile.ui.common.Loader.NEON,
+                com.newtube.mobile.ui.common.Loader.FROSTED, com.newtube.mobile.ui.common.Loader.COOKIE,
+                com.newtube.mobile.ui.common.Loader.FROSTED_COOKIE, com.newtube.mobile.ui.common.Loader.LIQUID_RING,
+                com.newtube.mobile.ui.common.Loader.GLASS_ORB, com.newtube.mobile.ui.common.Loader.MORPHING_BLOB,
+                com.newtube.mobile.ui.common.Loader.GLASS_ORBIT};
+        String[] loaderNames = {getString(R.string.meetune_loader_ytm), getString(R.string.mobile_loader_neon),
+                getString(R.string.mobile_loader_frosted), getString(R.string.mobile_loader_cookie),
+                getString(R.string.mobile_loader_frosted_cookie), getString(R.string.mobile_loader_liquid_ring),
+                getString(R.string.mobile_loader_glass_orb), getString(R.string.mobile_loader_morphing_blob),
+                getString(R.string.mobile_loader_glass_orbit)};
         int curLoader = Math.max(0, Arrays.asList(loaderKeys).indexOf(com.newtube.mobile.ui.common.Loader.current(mActivity)));
         row(card, R.drawable.ic_settings_customize, getString(R.string.mobile_settings_loader),
                 loaderNames[curLoader], null, true,
@@ -1694,18 +1850,21 @@ final class MeeTuneSettings {
                 }));
         card.addView(divider());
 
-        int[] splashValues = {com.newtube.mobile.ui.common.LaunchSplash.OFF,
+        int[] splashValues = {com.newtube.mobile.ui.common.LaunchSplash.YOUTUBE_MUSIC,
+                com.newtube.mobile.ui.common.LaunchSplash.OFF,
                 com.newtube.mobile.ui.common.LaunchSplash.GLASS_TILE,
                 com.newtube.mobile.ui.common.LaunchSplash.GLASS_SHADOW,
                 com.newtube.mobile.ui.common.LaunchSplash.TRACE,
                 com.newtube.mobile.ui.common.LaunchSplash.PILL,
                 com.newtube.mobile.ui.common.LaunchSplash.RIPPLE};
-        String[] splashNames = {getString(R.string.mobile_launch_off), getString(R.string.mobile_launch_glass_tile),
-                getString(R.string.mobile_launch_glass_shadow), getString(R.string.mobile_launch_trace),
-                getString(R.string.mobile_launch_pill), getString(R.string.mobile_launch_ripple)};
-        String[] splashNotes = {getString(R.string.mobile_launch_off_desc), getString(R.string.mobile_launch_glass_tile_desc),
-                getString(R.string.mobile_launch_glass_shadow_desc), getString(R.string.mobile_launch_trace_desc),
-                getString(R.string.mobile_launch_pill_desc), getString(R.string.mobile_launch_ripple_desc)};
+        String[] splashNames = {getString(R.string.meetune_launch_ytm), getString(R.string.mobile_launch_off),
+                getString(R.string.mobile_launch_glass_tile), getString(R.string.mobile_launch_glass_shadow),
+                getString(R.string.mobile_launch_trace), getString(R.string.mobile_launch_pill),
+                getString(R.string.mobile_launch_ripple)};
+        String[] splashNotes = {getString(R.string.meetune_launch_ytm_desc), getString(R.string.mobile_launch_off_desc),
+                getString(R.string.mobile_launch_glass_tile_desc), getString(R.string.mobile_launch_glass_shadow_desc),
+                getString(R.string.mobile_launch_trace_desc), getString(R.string.mobile_launch_pill_desc),
+                getString(R.string.mobile_launch_ripple_desc)};
         int curSplash = com.newtube.mobile.ui.common.LaunchSplash.style(mActivity);
         int splashIdx = 0;
         for (int i = 0; i < splashValues.length; i++) if (splashValues[i] == curSplash) splashIdx = i;

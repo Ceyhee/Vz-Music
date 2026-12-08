@@ -71,16 +71,253 @@ public final class MeeTuneSongMenu {
         place(activity, popup, null, false);
     }
 
-    /** The player's menu alone: MeeTune's Equalizer, opened in MeeTune with the song minimized. */
+    /** The player's menu alone: opens Vz Music Equalizer directly over Now Playing without leaving the song. */
     private static Row[] withEqualizer(Activity activity, Row[] tail, Runnable minimize) {
         Row[] rows = new Row[tail.length + 1];
-        rows[0] = new Row(R.drawable.ic_player_equalizer, R.string.meetune_eq, () -> {
-            MeeTune.openOnReturn(MeeTune.EQUALIZER);
-            minimize.run();
-            showMeeTune(activity);
-        });
+        rows[0] = new Row(R.drawable.ic_player_equalizer, R.string.meetune_eq, () -> openEqualizerSheet(activity));
         System.arraycopy(tail, 0, rows, 1, tail.length);
         return rows;
+    }
+
+    /** Opens the full Vz Music Equalizer inside a frosted bottom sheet directly over Now Playing. */
+    private static void openEqualizerSheet(Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+                new com.google.android.material.bottomsheet.BottomSheetDialog(activity);
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int hPad = MeeTuneAdapter.dp(activity, 16);
+        int vPad = MeeTuneAdapter.dp(activity, 12);
+
+        // Top handle + header bar
+        View handle = new View(activity);
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setColor(0x55FFFFFF);
+        pill.setCornerRadius(MeeTuneAdapter.dp(activity, 3));
+        handle.setBackground(pill);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                MeeTuneAdapter.dp(activity, 36), MeeTuneAdapter.dp(activity, 4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.topMargin = MeeTuneAdapter.dp(activity, 10);
+        root.addView(handle, hlp);
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(hPad, vPad, MeeTuneAdapter.dp(activity, 8), MeeTuneAdapter.dp(activity, 4));
+        TextView title = new TextView(activity);
+        title.setText(R.string.meetune_eq);
+        title.setTextSize(18);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(activity.getColor(R.color.mobile_color_on_surface));
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.ImageView close = new android.widget.ImageView(activity);
+        close.setImageResource(R.drawable.ic_sheet_close);
+        close.setColorFilter(activity.getColor(R.color.mobile_color_on_surface));
+        int cp = MeeTuneAdapter.dp(activity, 10);
+        close.setPadding(cp, cp, cp, cp);
+        close.setOnClickListener(v -> {
+            Haptics.click(v);
+            sheet.dismiss();
+        });
+        header.addView(close, new LinearLayout.LayoutParams(MeeTuneAdapter.dp(activity, 44), MeeTuneAdapter.dp(activity, 44)));
+        root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
+        View eqPage = MeeTuneSettings.page(activity, MeeTuneSettings.EQUALIZER, which -> {});
+        scroll.addView(eqPage);
+        int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.78f);
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        sheet.setContentView(root);
+        sheet.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+        sheet.getBehavior().setSkipCollapsed(true);
+        com.newtube.mobile.ui.common.SheetGlass.frost(sheet, true);
+        Haptics.watch(sheet);
+        sheet.show();
+    }
+
+    /** Current streaming audio quality label for the active network (High / Normal / Low). */
+    public static String audioQualityLabel(Activity a) {
+        int q = MeeTune.onMeteredNetwork(a) ? MeeTune.mobileStreamQuality(a) : MeeTune.streamQuality(a);
+        int res = q == MeeTune.STREAM_LOW ? R.string.meetune_stream_low
+                : q == MeeTune.STREAM_NORMAL ? R.string.meetune_stream_normal : R.string.meetune_stream_high;
+        return a.getString(res);
+    }
+
+    /** Opens an in-player streaming audio quality picker (High / Normal / Low) that applies immediately. */
+    public static void audioQuality(Activity a) {
+        LinearLayout content = new LinearLayout(a);
+        PopupWindow popup = glassPopup(a, content, 280, 28);
+        int cur = MeeTune.onMeteredNetwork(a) ? MeeTune.mobileStreamQuality(a) : MeeTune.streamQuality(a);
+        int[] values = {MeeTune.STREAM_HIGH, MeeTune.STREAM_NORMAL, MeeTune.STREAM_LOW};
+        int[] labels = {R.string.meetune_stream_high, R.string.meetune_stream_normal, R.string.meetune_stream_low};
+        int[] notes = {R.string.meetune_stream_high_summary, R.string.meetune_stream_normal_summary, R.string.meetune_stream_low_summary};
+        for (int i = 0; i < values.length; i++) {
+            int val = values[i];
+            String name = a.getString(labels[i]);
+            String label = val == cur ? name + "  ✓" : name;
+            row(content, R.drawable.ic_settings_quality, label, a.getString(notes[i]), () -> {
+                popup.dismiss();
+                MeeTune.setStreamQuality(a, val);
+                MeeTune.setMobileStreamQuality(a, val);
+                com.newtube.mobile.ui.playback.MiniPlayerBridge.applyMusicQuality();
+                MobileSnackbar.show(a, a.getString(R.string.meetune_audio_quality_set, name), null, null);
+            });
+        }
+        place(a, popup, null, true);
+    }
+
+    /** Presents a complete Download options dialog BEFORE starting any download. */
+    static void showDownloadOptions(Activity a, MusicApi.Item item) {
+        if (a.isFinishing() || a.isDestroyed() || item.videoId == null) return;
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+                new com.google.android.material.bottomsheet.BottomSheetDialog(a);
+        LinearLayout root = new LinearLayout(a);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = MeeTuneAdapter.dp(a, 20);
+        root.setPadding(pad, MeeTuneAdapter.dp(a, 14), pad, MeeTuneAdapter.dp(a, 24));
+
+        // Handle
+        View handle = new View(a);
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setColor(0x55FFFFFF);
+        pill.setCornerRadius(MeeTuneAdapter.dp(a, 3));
+        handle.setBackground(pill);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                MeeTuneAdapter.dp(a, 36), MeeTuneAdapter.dp(a, 4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = MeeTuneAdapter.dp(a, 14);
+        root.addView(handle, hlp);
+
+        TextView heading = new TextView(a);
+        heading.setText(R.string.meetune_download_options_title);
+        heading.setTextSize(19);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        heading.setTextColor(a.getColor(R.color.mobile_color_on_surface));
+        root.addView(heading);
+
+        String meta = item.title != null ? item.title : item.videoId;
+        String by = item.artist != null ? item.artist : MeeTune.artist(item.subtitle);
+        if (by != null && !by.isEmpty()) meta += " · " + by;
+        TextView sub = new TextView(a);
+        sub.setText(meta);
+        sub.setTextSize(13);
+        sub.setMaxLines(2);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setTextColor(a.getColor(R.color.mobile_color_on_surface_secondary));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = MeeTuneAdapter.dp(a, 4);
+        slp.bottomMargin = MeeTuneAdapter.dp(a, 14);
+        root.addView(sub, slp);
+
+        int[] selectedQuality = {MeeTune.downloadQuality(a)};
+        boolean[] saveLyrics = {MeeTune.downloadLyrics(a)};
+
+        android.widget.RadioGroup group = new android.widget.RadioGroup(a);
+        group.setOrientation(LinearLayout.VERTICAL);
+        android.widget.RadioButton rbHigh = new android.widget.RadioButton(a);
+        rbHigh.setId(View.generateViewId());
+        rbHigh.setText(a.getString(R.string.meetune_stream_high) + " — " + a.getString(R.string.meetune_download_high_summary));
+        rbHigh.setTextColor(a.getColor(R.color.mobile_color_on_surface));
+        rbHigh.setTextSize(15);
+        rbHigh.setPadding(MeeTuneAdapter.dp(a, 8), MeeTuneAdapter.dp(a, 10), 0, MeeTuneAdapter.dp(a, 10));
+
+        android.widget.RadioButton rbLow = new android.widget.RadioButton(a);
+        rbLow.setId(View.generateViewId());
+        rbLow.setText(a.getString(R.string.meetune_stream_low) + " — " + a.getString(R.string.meetune_download_low_summary));
+        rbLow.setTextColor(a.getColor(R.color.mobile_color_on_surface));
+        rbLow.setTextSize(15);
+        rbLow.setPadding(MeeTuneAdapter.dp(a, 8), MeeTuneAdapter.dp(a, 10), 0, MeeTuneAdapter.dp(a, 10));
+
+        android.widget.RadioButton rbAll = new android.widget.RadioButton(a);
+        rbAll.setId(View.generateViewId());
+        rbAll.setText("Video / All formats (MP4, WEBM, Clip)");
+        rbAll.setTextColor(a.getColor(R.color.mobile_color_on_surface));
+        rbAll.setTextSize(15);
+        rbAll.setPadding(MeeTuneAdapter.dp(a, 8), MeeTuneAdapter.dp(a, 10), 0, MeeTuneAdapter.dp(a, 10));
+
+        group.addView(rbHigh);
+        group.addView(rbLow);
+        group.addView(rbAll);
+        group.check(selectedQuality[0] == com.newtube.mobile.downloads.DownloadPicker.AUDIO_LOW
+                ? rbLow.getId() : rbHigh.getId());
+        group.setOnCheckedChangeListener((g, id) -> {
+            Haptics.click(g);
+            if (id == rbLow.getId()) selectedQuality[0] = com.newtube.mobile.downloads.DownloadPicker.AUDIO_LOW;
+            else if (id == rbAll.getId()) selectedQuality[0] = com.newtube.mobile.downloads.AutoDownload.ASK;
+            else selectedQuality[0] = com.newtube.mobile.downloads.AutoDownload.AUDIO;
+        });
+        root.addView(group);
+
+        // Save lyrics toggle
+        LinearLayout lyricsRow = new LinearLayout(a);
+        lyricsRow.setOrientation(LinearLayout.HORIZONTAL);
+        lyricsRow.setGravity(Gravity.CENTER_VERTICAL);
+        lyricsRow.setPadding(0, MeeTuneAdapter.dp(a, 12), 0, MeeTuneAdapter.dp(a, 16));
+        TextView lyricsLabel = new TextView(a);
+        lyricsLabel.setText(R.string.meetune_download_lyrics);
+        lyricsLabel.setTextSize(15);
+        lyricsLabel.setTextColor(a.getColor(R.color.mobile_color_on_surface));
+        lyricsRow.addView(lyricsLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        com.google.android.material.switchmaterial.SwitchMaterial lyricsSwitch =
+                new com.google.android.material.switchmaterial.SwitchMaterial(a);
+        lyricsSwitch.setChecked(saveLyrics[0]);
+        lyricsSwitch.setOnCheckedChangeListener((b, checked) -> {
+            Haptics.click(b);
+            saveLyrics[0] = checked;
+            MeeTune.setDownloadLyrics(a, checked);
+        });
+        lyricsRow.addView(lyricsSwitch);
+        root.addView(lyricsRow);
+
+        // Action buttons
+        LinearLayout actions = new LinearLayout(a);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        com.google.android.material.button.MaterialButton cancelBtn =
+                new com.google.android.material.button.MaterialButton(a, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        cancelBtn.setText(android.R.string.cancel);
+        cancelBtn.setAllCaps(false);
+        cancelBtn.setCornerRadius(MeeTuneAdapter.dp(a, 22));
+        cancelBtn.setOnClickListener(v -> {
+            Haptics.click(v);
+            sheet.dismiss();
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMarginEnd(MeeTuneAdapter.dp(a, 10));
+        actions.addView(cancelBtn, clp);
+
+        com.google.android.material.button.MaterialButton dlBtn =
+                new com.google.android.material.button.MaterialButton(a);
+        dlBtn.setText(R.string.meetune_download_start_btn);
+        dlBtn.setAllCaps(false);
+        dlBtn.setCornerRadius(MeeTuneAdapter.dp(a, 22));
+        dlBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(a.getColor(R.color.meetune_accent)));
+        dlBtn.setTextColor(android.graphics.Color.WHITE);
+        dlBtn.setOnClickListener(v -> {
+            Haptics.click(v);
+            sheet.dismiss();
+            if (selectedQuality[0] != com.newtube.mobile.downloads.AutoDownload.ASK) {
+                MeeTune.setDownloadQuality(a, selectedQuality[0]);
+                com.newtube.mobile.downloads.DownloadPicker.show(a, MeeTune.video(item), selectedQuality[0]);
+            } else {
+                com.newtube.mobile.downloads.DownloadPicker.show(a, MeeTune.video(item), com.newtube.mobile.downloads.AutoDownload.ASK);
+            }
+            if (saveLyrics[0]) {
+                com.newtube.mobile.ui.playback.MeeTunePlayerSkin.keepLyrics(a, MeeTune.video(item));
+            }
+        });
+        actions.addView(dlBtn);
+        root.addView(actions, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sheet.setContentView(root);
+        com.newtube.mobile.ui.common.SheetGlass.frost(sheet, true);
+        Haptics.watch(sheet);
+        sheet.show();
     }
 
     /**
@@ -166,10 +403,7 @@ public final class MeeTuneSongMenu {
             });
         } else row(content, R.drawable.ic_meetune_download, a.getString(R.string.meetune_download), null, () -> {
             popup.dismiss();
-            com.newtube.mobile.downloads.DownloadPicker.show(a, MeeTune.video(item), MeeTune.downloadQuality(a));
-            if (MeeTune.downloadLyrics(a)) {
-                com.newtube.mobile.ui.playback.MeeTunePlayerSkin.keepLyrics(a, MeeTune.video(item));
-            }
+            showDownloadOptions(a, item);
         });
         row(content, R.drawable.ic_meetune_broom, a.getString(R.string.meetune_uncache), null, () -> {
             popup.dismiss();

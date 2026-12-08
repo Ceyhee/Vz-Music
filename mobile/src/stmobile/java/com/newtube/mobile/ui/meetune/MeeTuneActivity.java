@@ -117,6 +117,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     protected void onCreate(@Nullable Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_meetune);
+        com.newtube.mobile.ui.common.LaunchSplash.play(this);
         GlobalTheme.applyToActivity(this);
         // Standalone YT Music app: MeeTuneActivity is the sole root screen.
         ViewManager.instance(this).register(MeeTuneActivity.class, MeeTuneActivity.class);
@@ -143,7 +144,8 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         View source = findViewById(R.id.meetune_blur);
         mTopFrost = findViewById(R.id.meetune_top_frost);
         mTopChips = findViewById(R.id.meetune_top_chips);
-        mChipBar = new com.newtube.mobile.ui.browse.ChipBar(mTopChips, findViewById(R.id.meetune_chip_expand));
+        mChipBar = new com.newtube.mobile.ui.browse.ChipBar(mTopChips, null);
+        mChipBar.setAlwaysShown(MeeTune.homeChipsOnScroll(this));
         mYouTubeBar = com.newtube.mobile.ui.common.YouTubeMode.isOn(this);
         if (mYouTubeBar) setUpYouTubeTopBar(); // before the glass gets its source
         // The top pills sit on the top frost (glassOnGlass, as Search's): each live blur re-renders the page
@@ -160,17 +162,25 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         mList.setLayoutManager(new LinearLayoutManager(this));
         mList.setAdapter(mAdapter);
         mList.addItemDecoration(mAdapter.dividers(this));
-        // Home's pull to refresh: a new Home from YouTube Music, spinner under the search bar.
+        // Pull to refresh: single YouTube Music pull spinner only (never double-spawned with center spinner).
         mSwipe = findViewById(R.id.meetune_swipe);
+        mSwipe.setOnChildScrollUpCallback((parent, child) ->
+                mProgress.getVisibility() == View.VISIBLE || mList.canScrollVertically(-1));
         blendIntoStatusBar(topFrost);
         mSwipe.setOnRefreshListener(() -> {
             com.newtube.mobile.ui.common.RefreshFeedback.play(mSwipe);
-            if (current() == mTabs[HOME] && mHomeChip != 0) { // a picked chip (Romance...) refreshes itself, not All
+            mProgress.setVisibility(View.GONE);
+            Page cur = current();
+            boolean pushed = !mStack.isEmpty();
+            if (!pushed && cur == mTabs[HOME] && mHomeChip != 0) { // a picked chip (Romance...) refreshes itself, not All
                 int chip = mHomeChip;
                 mHomeChip = 0;
-                pickHomeChip(chip);
-            } else if (current() == mTabs[HOME]) show(mTabs[HOME], true);
-            else mSwipe.setRefreshing(false);
+                pickHomeChip(chip, true);
+            } else if (!pushed && (cur == mTabs[HOME] || cur == mTabs[EXPLORE] || cur == mTabs[LIBRARY])) {
+                load(cur, true, true);
+            } else {
+                mSwipe.setRefreshing(false);
+            }
         });
         mList.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -178,6 +188,12 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
                 followBackdrop();
                 syncTopFrost();
                 mChipBar.onScrolled(dy, !view.canScrollVertically(-1));
+                if (dy > 0 && current() == mTabs[SEARCH] && mSearchNext != null && !mSearchLoadingMore) {
+                    LinearLayoutManager lm = (LinearLayoutManager) view.getLayoutManager();
+                    if (lm != null && lm.findLastVisibleItemPosition() >= mAdapter.getItemCount() - 6) {
+                        loadMoreSearch();
+                    }
+                }
             }
         });
         // As MeeTube Home's: chips slide away on scroll down, and the frost's bottom follows them up.
@@ -430,7 +446,9 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             // Only while the field is typed in: a late answer never covers results searched since.
             boolean show = (!tags.isEmpty() || mSuggestSongs.getItemCount() > 0)
                     && mSearchField.hasFocus() && mSearchGlass.getVisibility() == View.VISIBLE;
+            boolean wasGone = mSuggestions.getVisibility() != View.VISIBLE;
             mSuggestions.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show && wasGone) mSuggestions.scrollToPosition(0);
         });
     }
 
@@ -480,9 +498,10 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         if (!reload && activeSelection() != null) activeSelection().stop(); // another page: not the picked rows
         if (mPill != null) mPill.unfold(); // a new page: the bar comes back
         boolean pushed = !mStack.isEmpty();
-        mSwipe.setEnabled(!pushed && page.tab == HOME); // only Home pulls to refresh
+        mSwipe.setEnabled(!pushed && (page.tab == HOME || page.tab == EXPLORE || page.tab == LIBRARY));
         if (!reload) mSwipe.setRefreshing(false);
         boolean search = !pushed && page.tab == SEARCH;
+        mList.setClipToPadding(search); // Search results clip cleanly below the search bar (never behind status bar)
         mBack.setVisibility(pushed ? View.VISIBLE : View.GONE);
         mSearchGlass.setVisibility(search ? View.VISIBLE : View.GONE);
         boolean brand = !pushed && page.tab == HOME;
@@ -538,10 +557,15 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     }
 
     private void load(Page page, boolean force) {
+        load(page, force, false);
+    }
+
+    private void load(Page page, boolean force, boolean fromSwipe) {
         int generation = ++mGeneration;
         page.generation = generation;
-        mAdapter.setRows(new ArrayList<>());
+        if (!fromSwipe) mAdapter.setRows(new ArrayList<>());
         mMessage.setVisibility(View.GONE);
+        if (fromSwipe) mProgress.setVisibility(View.GONE);
         boolean pushed = !mStack.isEmpty();
         int tab = page.tab;
         MeeTune.Result<List<MeeTuneAdapter.Row>> done = (rows, error) -> {
@@ -568,10 +592,10 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
                 mHomeChip = 0;
                 done.done(withChips(rows), null);
             });
-            if (!landed[0] && !mSwipe.isRefreshing()) mProgress.setVisibility(View.VISIBLE);
+            if (!landed[0] && !fromSwipe && !mSwipe.isRefreshing()) mProgress.setVisibility(View.VISIBLE);
             return;
         }
-        mProgress.setVisibility(View.VISIBLE);
+        if (!fromSwipe && !mSwipe.isRefreshing()) mProgress.setVisibility(View.VISIBLE);
         MeeTune.run(this, () -> {
             if (pushed && MeeTune.HISTORY.equals(page.browseId)) {
                 if (MeeTune.syncingHistory(this)) { // issue #305: the account's YouTube Music History
@@ -712,6 +736,8 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     private void clearResults() {
         if (mQuery == null) return;
         mQuery = null;
+        mSearchNext = null;
+        mSearchLoadingMore = false;
         mGeneration++;
         Page page = mTabs[SEARCH];
         page.rows = null;
@@ -724,6 +750,9 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
 
     @Nullable
     private String mQuery;
+    @Nullable
+    private String mSearchNext;
+    private boolean mSearchLoadingMore;
     /** Search's chip: an index of {@link MusicApi#FILTERS}. */
     private int mFilter;
     @Nullable
@@ -803,6 +832,10 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     }
 
     private void pickHomeChip(int index) {
+        pickHomeChip(index, false);
+    }
+
+    private void pickHomeChip(int index, boolean fromSwipe) {
         if (index == mHomeChip || index > MeeTune.sHomeChips.size()) return;
         Haptics.click(mHomeChips);
         mHomeChip = index;
@@ -811,14 +844,17 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         page.generation = generation;
         page.scroll = null;
         if (index == 0) { // All: YouTube Music's own Home again, as loaded
-            load(page, false);
+            load(page, fromSwipe, fromSwipe);
             return;
         }
-        List<MeeTuneAdapter.Row> waiting = new ArrayList<>();
-        waiting.add(chipSpace()); // the chips stay while it loads
-        mAdapter.setRows(waiting);
+        if (!fromSwipe) {
+            List<MeeTuneAdapter.Row> waiting = new ArrayList<>();
+            waiting.add(chipSpace()); // the chips stay while it loads
+            mAdapter.setRows(waiting);
+        }
         mMessage.setVisibility(View.GONE);
-        if (!mSwipe.isRefreshing()) mProgress.setVisibility(View.VISIBLE); // a pull already shows its spinner
+        if (fromSwipe || mSwipe.isRefreshing()) mProgress.setVisibility(View.GONE);
+        else mProgress.setVisibility(View.VISIBLE); // a pull already shows its single spinner
         String params = MeeTune.sHomeChips.get(index - 1).params;
         MeeTune.run(this, () -> MeeTune.homeChip(this, params), (rows, error) -> {
             if (generation != mGeneration) return;
@@ -889,24 +925,59 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         closeSuggestions();
         Page page = mTabs[SEARCH];
         int generation = ++mGeneration;
+        mSearchNext = null;
+        mSearchLoadingMore = false;
         List<MeeTuneAdapter.Row> waiting = new ArrayList<>();
         waiting.add(MeeTuneAdapter.viewRow(filterRow())); // the chips stay while it loads
         mAdapter.setRows(waiting);
         mMessage.setVisibility(View.GONE);
         mProgress.setVisibility(View.VISIBLE);
-        String filter = MusicApi.FILTERS[mFilter];
-        MeeTune.run(this, () -> MeeTuneAdapter.searchRows(MusicApi.search(this, query, filter)), (rows, error) -> {
+        int activeFilter = mFilter;
+        String filter = MusicApi.FILTERS[activeFilter];
+        boolean ytVideos = activeFilter == 2;
+        MeeTune.run(this, () -> MusicApi.searchPage(this, query, filter, null, ytVideos), (sp, error) -> {
             if (generation != mGeneration) return;
             mProgress.setVisibility(View.GONE);
-            if (rows == null) {
+            if (sp == null) {
                 message(getString(R.string.meetune_error), getString(R.string.meetune_retry), () -> runSearch(query));
                 return;
             }
+            List<MeeTuneAdapter.Row> rows = MeeTuneAdapter.searchRows(sp.shelves);
             if (!rows.isEmpty()) com.newtube.mobile.ui.common.Haptics.loaded(mList);
             rows.add(0, MeeTuneAdapter.viewRow(filterRow()));
+            mSearchNext = sp.next;
             page.rows = rows;
             page.scroll = null;
             if (current() == page) render(page);
+        });
+    }
+
+    /** Loads the next page of Search results smoothly as the user scrolls near the bottom. */
+    private void loadMoreSearch() {
+        if (mSearchLoadingMore || mSearchNext == null || mQuery == null) return;
+        String query = mQuery;
+        String token = mSearchNext;
+        int activeFilter = mFilter;
+        String filter = MusicApi.FILTERS[activeFilter];
+        boolean ytVideos = activeFilter == 2;
+        int generation = mGeneration;
+        mSearchLoadingMore = true;
+        MeeTune.run(this, () -> MusicApi.searchPage(this, query, filter, token, ytVideos), (sp, error) -> {
+            if (generation != mGeneration) return;
+            mSearchLoadingMore = false;
+            if (sp == null) {
+                mSearchNext = null;
+                return;
+            }
+            mSearchNext = sp.next;
+            List<MeeTuneAdapter.Row> more = MeeTuneAdapter.searchRows(sp.shelves);
+            if (!more.isEmpty()) {
+                Page page = mTabs[SEARCH];
+                if (page.rows != null) {
+                    page.rows.addAll(more);
+                    if (current() == page) mAdapter.append(more);
+                }
+            }
         });
     }
 
@@ -1705,6 +1776,29 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
 
     @Override
     public void showAll(MusicApi.Shelf shelf) {
+        if (shelf.moreSearchParams != null && mQuery != null) {
+            int target = -1;
+            for (int i = 1; i < MusicApi.FILTERS.length; i++) {
+                if (shelf.moreSearchParams.equals(MusicApi.FILTERS[i])) {
+                    target = i;
+                    break;
+                }
+            }
+            if (target < 0 && shelf.title != null) {
+                String t = shelf.title.toLowerCase(java.util.Locale.ROOT);
+                if (t.contains("video")) target = 2;
+                else if (t.contains("song") || t.contains("lagu")) target = 1;
+                else if (t.contains("album")) target = 3;
+                else if (t.contains("artist") || t.contains("artis")) target = 4;
+                else if (t.contains("playlist")) target = 5;
+            }
+            if (target > 0) {
+                mFilter = target;
+                if (mFilters != null) mFilters.setSelected(target);
+                runSearch(mQuery);
+                return;
+            }
+        }
         Page page = new Page(mTab);
         page.browseId = shelf.moreBrowseId;
         page.params = shelf.moreParams;
@@ -1774,10 +1868,15 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         View row = findViewById(R.id.meetune_top);
         View suggestions = findViewById(R.id.meetune_suggestions);
         int listBase = mList.getPaddingTop();
+        int suggestBaseBottom = suggestions.getPaddingBottom();
         mListBase = listBase;
         int rowHeight = row.getLayoutParams().height;
         ViewCompat.setOnApplyWindowInsetsListener(row, (v, insets) -> {
             int top = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()).top;
+            int sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+            int imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            int imeAboveNav = Math.max(0, imeBottom - sysBottom);
+            if (mPill != null) mPill.setImeBottom(imeAboveNav);
             mStatusTop = top;
             ((ViewGroup.MarginLayoutParams) row.getLayoutParams()).topMargin = top;
             row.requestLayout();
@@ -1785,10 +1884,26 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             mTopChips.requestLayout();
             mList.setPadding(mList.getPaddingLeft(), listBase + top, mList.getPaddingRight(), mList.getPaddingBottom());
             suggestions.setPadding(suggestions.getPaddingLeft(), listBase + top, suggestions.getPaddingRight(),
-                    suggestions.getPaddingBottom());
+                    suggestBaseBottom + sysBottom + imeAboveNav);
             syncTopChips();
             return insets;
         });
+        View miniView = findViewById(R.id.meetune_mini);
+        if (miniView != null) {
+            ViewCompat.setWindowInsetsAnimationCallback(miniView,
+                    new androidx.core.view.WindowInsetsAnimationCompat.Callback(
+                            androidx.core.view.WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                        @androidx.annotation.NonNull
+                        @Override
+                        public WindowInsetsCompat onProgress(@androidx.annotation.NonNull WindowInsetsCompat insets,
+                                @androidx.annotation.NonNull java.util.List<androidx.core.view.WindowInsetsAnimationCompat> running) {
+                            int sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+                            int imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                            if (mPill != null) mPill.setImeBottom(Math.max(0, imeBottom - sysBottom));
+                            return insets;
+                        }
+                    });
+        }
         ViewCompat.requestApplyInsets(row);
     }
 
@@ -1802,11 +1917,14 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     private boolean mYouTubeBar;
     private int mStatusTop;
     private int mListBase;
+    private int mSwipeStart = Integer.MIN_VALUE;
+    private int mSwipeEnd = Integer.MIN_VALUE;
 
     /** Home's chips pinned under the top row while Home has them; the frost and the spinner go below them. */
     private void syncTopChips() {
         boolean chips = mStack.isEmpty() && mTab == HOME && !MeeTune.sHomeChips.isEmpty()
                 && mHomeChipRow != null && MeeTune.homeChips(this);
+        mChipBar.setAlwaysShown(MeeTune.homeChipsOnScroll(this));
         mChipBar.setActive(chips);
         int chipsHeight = chips ? MeeTuneAdapter.dp(this, CHIPS_DP) : 0;
         // A settings page wears MeeTube Settings' bar: the light frost, solid, fading over its last 20dp.
@@ -1829,7 +1947,13 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         }
         int base = mListBase + mStatusTop + chipsHeight;
         int spinner = MeeTuneAdapter.dp(this, 40);
-        mSwipe.setProgressViewOffset(false, base - spinner, base + spinner / 2);
+        int start = base - spinner;
+        int end = base + spinner / 2;
+        if (!mSwipe.isRefreshing() && (start != mSwipeStart || end != mSwipeEnd)) {
+            mSwipeStart = start;
+            mSwipeEnd = end;
+            mSwipe.setProgressViewOffset(false, start, end);
+        }
         syncTopFrost();
     }
 
@@ -1838,7 +1962,9 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
      * mode a tab's bar is always frosted, as MeeTube Home's; a pushed page keeps its cover clear.
      */
     private void syncTopFrost() {
-        float alpha = mYouTubeBar && mStack.isEmpty() || !mYouTubeBar && current().settings != 0 ? 1f
+        boolean search = mStack.isEmpty() && mTab == SEARCH;
+        float alpha = search ? 0f
+                : mYouTubeBar && mStack.isEmpty() || !mYouTubeBar && current().settings != 0 ? 1f
                 : Math.min(1f, mList.computeVerticalScrollOffset() / (float) MeeTuneAdapter.dp(this, 48));
         if (mTopFrost.getAlpha() != alpha) mTopFrost.setAlpha(alpha);
     }
@@ -1872,7 +1998,6 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         }
         liftBottom(findViewById(R.id.meetune_nav_glass), px, true);
         liftBottom(mList, px, false);
-        liftBottom(findViewById(R.id.meetune_suggestions), px, false);
     }
 
     // ----------------------------------------------------------------------------- mini card

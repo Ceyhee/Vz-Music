@@ -230,17 +230,37 @@ public final class MeeTuneCanvas {
         });
     }
 
+    /** Clears cached empty-miss results so toggling Canvas settings retries immediately. */
+    public static void clearMisses() {
+        synchronized (COVERS) {
+            COVERS.values().removeIf(String::isEmpty);
+            SPOTIFY.values().removeIf(String::isEmpty);
+        }
+        synchronized (VIDEOS) {
+            VIDEOS.values().removeIf(String::isEmpty);
+        }
+    }
+
     @Nullable
     private static Clip lookup(Context c, String id, @Nullable String title, @Nullable String artist,
                                @Nullable String album, long durationMs) throws Exception {
-        if (isOff(c, id) || title == null || artist == null) return null;
-        if (spotifyFirst(c) && MeeTuneSpotify.signedIn()) {
-            String url = remembered(SPOTIFY, id, () -> MeeTuneSpotify.canvas(c, title, artist, durationMs));
-            if (url != null) return new Clip(url, 0, 0);
-        }
-        if (covers(c)) {
-            String url = remembered(COVERS, id, () -> cover(title, artist, album));
-            if (url != null) return new Clip(url, 0, 0);
+        if (isOff(c, id)) return null;
+        String cleanArtist = artist != null
+                ? artist.replaceAll("(?i)\\s*-\\s*topic$", "").replaceAll("(?i)\\s*vevo$", "").trim()
+                : null;
+        if (cleanArtist != null && cleanArtist.isEmpty()) cleanArtist = null;
+        if (title != null && cleanArtist != null) {
+            if (spotifyFirst(c) && MeeTuneSpotify.signedIn()) {
+                String finalArtist = cleanArtist;
+                String url = remembered(SPOTIFY, id, () -> MeeTuneSpotify.canvas(c, title, finalArtist, durationMs));
+                if (url != null) return new Clip(url, 0, 0);
+            }
+            if (covers(c)) {
+                boolean preferTall = MeeTune.playerArtStyle(c) == 0;
+                String finalArtist = cleanArtist;
+                String url = remembered(COVERS, id, () -> cover(title, finalArtist, album, preferTall));
+                if (url != null) return new Clip(url, 0, 0);
+            }
         }
         if (videoLoops(c) && !isNotVideo(c, id)) return videoLoop(c, id);
         return null;
@@ -268,11 +288,12 @@ public final class MeeTuneCanvas {
     }
 
     @Nullable
-    private static String cover(String title, String artist, @Nullable String album) {
+    private static String cover(String title, String artist, @Nullable String album, boolean preferTall) {
         String url = null;
         try {
-            url = apple(title, artist, album);
-        } catch (Exception ignored) {
+            url = apple(title, artist, album, preferTall);
+        } catch (Exception e) {
+            android.util.Log.w("MeeTuneCanvas", "apple lookup failed: " + e);
         }
         if (url == null) {
             try {
@@ -285,46 +306,92 @@ public final class MeeTuneCanvas {
 
     // ------------------------------------------------------------------------------ Apple Music
 
-    /** Motion artwork, from Apple Music's web catalog (its page's own token), the song's or its album's. */
+    private static final Pattern APPLE_ALBUM_ID = Pattern.compile("/album/[^/]+/(\\d+)");
+
+    /** Motion artwork, from Apple Music's web catalog (its page's own token), via album editorialVideo. */
     @Nullable
-    private static String apple(String title, String artist, @Nullable String album) throws Exception {
+    private static String apple(String title, String artist, @Nullable String album, boolean preferTall) throws Exception {
         String token = appleToken();
         if (token == null) return null;
-        String country = Locale.getDefault().getCountry().length() == 2 ? Locale.getDefault().getCountry().toLowerCase(Locale.ROOT) : "us";
+        String local = Locale.getDefault().getCountry().length() == 2
+                ? Locale.getDefault().getCountry().toLowerCase(Locale.ROOT) : "us";
+        String url = appleStorefront(local, token, title, artist, album, preferTall);
+        if (url == null && !"us".equals(local)) {
+            url = appleStorefront("us", token, title, artist, album, preferTall);
+        }
+        return url;
+    }
+
+    @Nullable
+    private static String appleStorefront(String country, String token, String title, String artist,
+                                          @Nullable String album, boolean preferTall) throws Exception {
         String base = "https://amp-api.music.apple.com/v1/catalog/" + country;
+        String cleanTitle = title.replaceAll("\\([^)]*\\)|\\[[^]]*]", " ").trim();
+        if (cleanTitle.isEmpty()) cleanTitle = title;
         HttpUrl search = HttpUrl.get(base + "/search").newBuilder()
-                .addQueryParameter("term", artist + " " + title).addQueryParameter("types", "songs")
-                .addQueryParameter("limit", "10").addQueryParameter("extend", "editorialVideo")
-                .addQueryParameter("include", "albums").build();
+                .addQueryParameter("term", artist + " " + cleanTitle)
+                .addQueryParameter("types", "songs")
+                .addQueryParameter("limit", "12")
+                .addQueryParameter("extend", "editorialVideo").build();
         JSONObject answer = new JSONObject(get(search.toString(), token));
         JSONObject songs = answer.optJSONObject("results") != null ? answer.optJSONObject("results").optJSONObject("songs") : null;
         JSONArray hits = songs != null ? songs.optJSONArray("data") : null;
-        String wantTitle = normal(title), wantArtist = normal(artist);
+        String wantTitle = normal(title), wantArtist = normal(artist), wantAlbum = normal(album);
+        java.util.LinkedHashSet<String> preferredAlbums = new java.util.LinkedHashSet<>();
+        java.util.LinkedHashSet<String> otherAlbums = new java.util.LinkedHashSet<>();
         for (int i = 0; hits != null && i < hits.length(); i++) {
             JSONObject hit = hits.optJSONObject(i);
             JSONObject a = hit != null ? hit.optJSONObject("attributes") : null;
-            if (a == null || !sameTitle(wantTitle, normal(a.optString("name")))) continue;
+            if (a == null) continue;
+            String gotTitle = normal(a.optString("name"));
+            if (!sameTitle(wantTitle, gotTitle) && !words(gotTitle, wantTitle) && !words(wantTitle, gotTitle)) continue;
             String credited = normal(a.optString("artistName"));
             if (credited.isEmpty() || !(words(wantArtist, credited) || words(credited, wantArtist))) continue;
-            String url = motion(a.optJSONObject("editorialVideo"));
-            if (url != null) return url;
+            String direct = motion(a.optJSONObject("editorialVideo"), preferTall);
+            if (direct != null) return direct;
+            // Apple Music /search omits relationships.albums, so extract the album ID directly from attributes.url
+            String albumId = "";
             JSONObject rel = hit.optJSONObject("relationships");
             JSONArray albums = rel != null && rel.optJSONObject("albums") != null ? rel.optJSONObject("albums").optJSONArray("data") : null;
-            String albumId = albums != null && albums.length() > 0 ? albums.optJSONObject(0).optString("id") : "";
+            if (albums != null && albums.length() > 0) albumId = albums.optJSONObject(0).optString("id");
+            if (albumId.isEmpty()) {
+                Matcher m = APPLE_ALBUM_ID.matcher(a.optString("url"));
+                if (m.find()) albumId = m.group(1);
+            }
             if (albumId.isEmpty()) continue;
-            JSONArray data = new JSONObject(get(base + "/albums/" + albumId + "?extend=editorialVideo", token)).optJSONArray("data");
-            JSONObject attributes = data != null && data.length() > 0 ? data.optJSONObject(0).optJSONObject("attributes") : null;
-            url = attributes != null ? motion(attributes.optJSONObject("editorialVideo")) : null;
+            String gotAlbum = normal(a.optString("albumName"));
+            if (!wantAlbum.isEmpty() && gotAlbum.equals(wantAlbum)) preferredAlbums.add(albumId);
+            else otherAlbums.add(albumId);
+        }
+        java.util.List<String> ids = new ArrayList<>();
+        ids.addAll(preferredAlbums);
+        for (String id : otherAlbums) {
+            if (!preferredAlbums.contains(id) && ids.size() < 8) ids.add(id);
+        }
+        if (ids.isEmpty()) return null;
+        String joined = android.text.TextUtils.join(",", ids);
+        JSONArray data = new JSONObject(get(base + "/albums?ids=" + joined + "&extend=editorialVideo", token)).optJSONArray("data");
+        for (int i = 0; data != null && i < data.length(); i++) {
+            JSONObject attributes = data.optJSONObject(i) != null ? data.optJSONObject(i).optJSONObject("attributes") : null;
+            String url = attributes != null ? motion(attributes.optJSONObject("editorialVideo"), preferTall) : null;
             if (url != null) return url;
         }
         return null;
     }
 
-    /** The square motion artwork's HLS link (the tall one when there is no square). */
+    /** Motion artwork HLS link (prefers tall in Full Bleed mode, square in Framed Card mode). */
     @Nullable
     static String motion(@Nullable JSONObject editorial) {
+        return motion(editorial, false);
+    }
+
+    @Nullable
+    static String motion(@Nullable JSONObject editorial, boolean preferTall) {
         if (editorial == null) return null;
-        for (String key : new String[] {"motionDetailSquare", "motionSquareVideo1x1", "motionDetailTall", "motionTallVideo3x4"}) {
+        String[] order = preferTall
+                ? new String[] {"motionDetailTall", "motionTallVideo3x4", "motionDetailSquare", "motionSquareVideo1x1"}
+                : new String[] {"motionDetailSquare", "motionSquareVideo1x1", "motionDetailTall", "motionTallVideo3x4"};
+        for (String key : order) {
             JSONObject v = editorial.optJSONObject(key);
             String url = v != null ? v.optString("video", null) : null;
             if (url != null && url.startsWith("https://")) return url;

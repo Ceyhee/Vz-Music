@@ -668,4 +668,30 @@
     <string name="meetune_gtheme_amethyst_desc">Royal plum-black backdrop, vivid purple accent, mist glass cards &amp; gradient accent play button</string>
     <string name="meetune_gtheme_soundcloud">SoundCloud Sunset</string>
     <string name="meetune_gtheme_soundcloud_desc">Warm dark charcoal, vibrant SoundCloud orange accent, ember cards &amp; bold thick orange seek bar</string>
+
+    <!-- v1.7.0 UX polish, Mini Player controls, Chips scroll, Audio quality, Download options & Clear cache -->
+    <string name="meetune_mini_close">Close mini player</string>
+    <string name="meetune_cust_mini_close">Show close (X) button</string>
+    <string name="meetune_cust_mini_close_summary">Add an X button on the mini player to stop and dismiss playback</string>
+    <string name="meetune_cust_mini_swipe_dismiss">Swipe down to dismiss</string>
+    <string name="meetune_cust_mini_swipe_dismiss_summary">Swipe downward on the mini player to close and stop playback</string>
+    <string name="meetune_cust_home_chips_scroll">Show while scrolling</string>
+    <string name="meetune_cust_home_chips_scroll_summary">Keep mood &amp; filter chips visible while scrolling Home</string>
+    <string name="meetune_audio_quality">Audio quality</string>
+    <string name="meetune_audio_quality_set">Audio quality set to %1$s</string>
+    <string name="meetune_download_options_title">Download options</string>
+    <string name="meetune_download_start_btn">Download</string>
+    <string name="meetune_clear_cache">Clear cache</string>
+    <string name="meetune_clear_cache_summary">Cached audio, artwork, canvas loops &amp; temporary data</string>
+    <string name="meetune_clear_cache_done">Cleared %1$s of cache</string>
+    <string name="meetune_clear_cache_empty">Cache is already empty</string>
+    <string name="meetune_clear_cache_calculating">Calculating…</string>
+    <string name="meetune_loader_ytm">YouTube Music</string>
+    <string name="meetune_launch_ytm">YouTube Music</string>
+    <string name="meetune_launch_ytm_desc">Authentic YouTube Music opening disc animation</string>
+    <string name="meetune_cust_mini_progress">Seek bar style</string>
+    <string name="meetune_cust_mini_progress_ytm">YouTube Music</string>
+    <string name="meetune_cust_mini_progress_neon">Neon ring</string>
+    <string name="meetune_cust_mini_progress_bar">Bottom bar</string>
+    <string name="meetune_cust_mini_progress_off">Off</string>
 </resources>

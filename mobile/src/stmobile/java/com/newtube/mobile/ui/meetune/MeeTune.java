@@ -675,6 +675,13 @@ public final class MeeTune {
         }
     }
 
+    /** Clears the saved resume song so the mini player stays closed when dismissed. */
+    static void clearResume(Context context) {
+        sResumeSaved = null;
+        sResumeAt = 0;
+        prefs(context).edit().remove("resume").apply();
+    }
+
     /** The saved song ({@code v, t, a, art, pos, dur}), or null. */
     @Nullable
     static org.json.JSONObject resumeState(Context context) {
@@ -1086,17 +1093,96 @@ public final class MeeTune {
     @Nullable
     private static String sLastRemembered;
 
+    private static final java.util.Map<String, String> DURATIONS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> DURATIONS_PENDING = java.util.Collections.newSetFromMap(
+            new java.util.concurrent.ConcurrentHashMap<>());
+
+    public static void rememberDuration(@Nullable String videoId, @Nullable String duration) {
+        if (videoId != null && duration != null && !duration.isEmpty()) {
+            DURATIONS.put(videoId, duration);
+        }
+    }
+
+    @Nullable
+    public static String knownDuration(@Nullable String videoId) {
+        if (videoId == null) return null;
+        String d = DURATIONS.get(videoId);
+        if (d != null && !d.isEmpty()) return d;
+        MusicApi.Item item = ITEMS.get(videoId);
+        return item != null && item.duration != null && !item.duration.isEmpty() ? item.duration : null;
+    }
+
+    /**
+     * Fills missing durations for playable items across any page (Home, Explore, Library, History, etc.)
+     * using cached values first and a single batched music/get_queue call for unknown IDs.
+     */
+    static void resolveDurations(Context context, List<MusicApi.Item> items, Runnable onUpdated) {
+        if (items == null || items.isEmpty()) return;
+        List<String> missing = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        boolean filledSync = false;
+        for (MusicApi.Item item : items) {
+            if (item == null || item.videoId == null) continue;
+            if (item.duration != null && !item.duration.isEmpty()) {
+                DURATIONS.put(item.videoId, item.duration);
+                continue;
+            }
+            String cached = knownDuration(item.videoId);
+            if (cached != null) {
+                item.duration = cached;
+                filledSync = true;
+            } else if (seen.add(item.videoId) && DURATIONS_PENDING.add(item.videoId)) {
+                missing.add(item.videoId);
+            }
+        }
+        if (filledSync) MAIN.post(onUpdated);
+        if (missing.isEmpty()) return;
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            try {
+                for (int from = 0; from < missing.size(); from += 40) {
+                    List<String> batch = missing.subList(from, Math.min(missing.size(), from + 40));
+                    java.util.Map<String, String> found = MusicApi.fetchDurations(app, batch);
+                    boolean any = false;
+                    for (java.util.Map.Entry<String, String> e : found.entrySet()) {
+                        DURATIONS.put(e.getKey(), e.getValue());
+                    }
+                    for (MusicApi.Item item : items) {
+                        if (item != null && item.videoId != null && (item.duration == null || item.duration.isEmpty())) {
+                            String d = DURATIONS.get(item.videoId);
+                            if (d != null) {
+                                item.duration = d;
+                                any = true;
+                            }
+                        }
+                    }
+                    if (any) MAIN.post(onUpdated);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                DURATIONS_PENDING.removeAll(missing);
+            }
+        });
+    }
+
     public static void remember(Context context, Video video) {
         if (video == null || video.videoId == null || video.videoId.equals(sLastRemembered)) return;
         MusicApi.Item item = item(video);
-        remember(context, video.videoId, item.title, item.artist != null ? item.artist : artist(item.subtitle), art(video));
+        String dur = item.duration != null ? item.duration : knownDuration(video.videoId);
+        remember(context, video.videoId, item.title, item.artist != null ? item.artist : artist(item.subtitle), art(video), dur);
+    }
+
+    static void remember(Context context, String videoId, @Nullable String title, @Nullable String artist,
+                         @Nullable String art) {
+        remember(context, videoId, title, artist, art, knownDuration(videoId));
     }
 
     /** A song played in MeeTune (the phone's player or the car's) goes to the top of History. Main thread. */
     static void remember(Context context, String videoId, @Nullable String title, @Nullable String artist,
-                         @Nullable String art) {
+                         @Nullable String art, @Nullable String duration) {
         if (videoId.equals(sLastRemembered)) return;
         sLastRemembered = videoId;
+        if (duration != null && !duration.isEmpty()) rememberDuration(videoId, duration);
         // Issue #340: YouTube Music's History is the account's YouTube History, so Settings' "Don't save" stops it too.
         if (syncingHistory(context) && com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData.instance(context).isHistorySaved()) { // as music.youtube.com does
             Context app = context.getApplicationContext();
@@ -1112,7 +1198,9 @@ public final class MeeTune {
         try {
             org.json.JSONArray old = new org.json.JSONArray(prefs(context).getString("history", "[]"));
             org.json.JSONArray now = new org.json.JSONArray();
-            now.put(new org.json.JSONObject().put("v", videoId).put("t", title).put("a", artist).put("art", art));
+            org.json.JSONObject entry = new org.json.JSONObject().put("v", videoId).put("t", title).put("a", artist).put("art", art);
+            if (duration != null && !duration.isEmpty()) entry.put("d", duration);
+            now.put(entry);
             for (int i = 0; i < old.length() && now.length() < HISTORY_MAX; i++) {
                 org.json.JSONObject o = old.optJSONObject(i);
                 if (o != null && !videoId.equals(o.optString("v"))) now.put(o);
@@ -1137,6 +1225,9 @@ public final class MeeTune {
                 item.artist = o.optString("a", null);
                 item.subtitle = item.artist;
                 item.art = o.optString("art", null);
+                item.duration = o.optString("d", null);
+                if (item.duration != null && item.duration.isEmpty()) item.duration = null;
+                if (item.duration != null) rememberDuration(item.videoId, item.duration);
                 shelf.items.add(item);
             }
         } catch (org.json.JSONException ignored) {
@@ -1509,7 +1600,7 @@ public final class MeeTune {
     static final int STREAM_LOW = 2;
 
     static int streamQuality(Context context) {
-        return prefs(context).getInt("stream_quality", STREAM_HIGH);
+        return prefs(context).getInt("stream_quality", STREAM_NORMAL);
     }
 
     static void setStreamQuality(Context context, int quality) {
@@ -1721,6 +1812,15 @@ public final class MeeTune {
 
     static void setHomeChips(Context context, boolean on) {
         prefs(context).edit().putBoolean("layout_home_chips", on).apply();
+    }
+
+    /** Keep Home mood filter chips visible while scrolling (off by default). */
+    public static boolean homeChipsOnScroll(Context context) {
+        return prefs(context).getBoolean("layout_home_chips_scroll", false);
+    }
+
+    static void setHomeChipsOnScroll(Context context, boolean on) {
+        prefs(context).edit().putBoolean("layout_home_chips_scroll", on).apply();
     }
 
     /** Cover art corner style on feeds: 0 sharp (4dp), 1 default (12dp), 2 rounded (20dp). */
@@ -2497,5 +2597,38 @@ public final class MeeTune {
 
     static void setMiniCompact(Context context, boolean on) {
         prefs(context).edit().putBoolean("layout_mini_compact", on).apply();
+    }
+
+    /** Show X close button on mini player pill (on by default). */
+    public static boolean miniCloseButton(Context context) {
+        return prefs(context).getBoolean("layout_mini_close_btn", true);
+    }
+
+    static void setMiniCloseButton(Context context, boolean on) {
+        prefs(context).edit().putBoolean("layout_mini_close_btn", on).apply();
+    }
+
+    /** Swipe down on mini player pill to stop and dismiss playback (on by default). */
+    public static boolean miniSwipeDismiss(Context context) {
+        return prefs(context).getBoolean("layout_mini_swipe_dismiss", true);
+    }
+
+    static void setMiniSwipeDismiss(Context context, boolean on) {
+        prefs(context).edit().putBoolean("layout_mini_swipe_dismiss", on).apply();
+    }
+
+    /** Mini player seek/progress style: 0 YouTube Music (default), 1 Neon glow ring, 2 Bottom bar, 3 Off. */
+    public static final int MINI_PROGRESS_YTM = 0;
+    public static final int MINI_PROGRESS_NEON = 1;
+    public static final int MINI_PROGRESS_BAR = 2;
+    public static final int MINI_PROGRESS_OFF = 3;
+
+    public static int miniProgressStyle(Context context) {
+        int v = prefs(context).getInt("layout_mini_progress_style", MINI_PROGRESS_YTM);
+        return v >= 0 && v <= 3 ? v : MINI_PROGRESS_YTM;
+    }
+
+    static void setMiniProgressStyle(Context context, int style) {
+        prefs(context).edit().putInt("layout_mini_progress_style", Math.max(0, Math.min(3, style))).apply();
     }
 }

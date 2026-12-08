@@ -6,7 +6,7 @@
 
 **A dedicated, deeply customizable YouTube Music client for Android.**
 
-[![Version](https://img.shields.io/badge/version-1.6.2-FF0000?style=for-the-badge)](https://github.com/Ceyhee/Vz-Music/releases)
+[![Version](https://img.shields.io/badge/version-1.7.2-FF0000?style=for-the-badge)](https://github.com/Ceyhee/Vz-Music/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ceyhee/Vz-Music)
 [![Media3](https://img.shields.io/badge/Engine-Media3%20ExoPlayer-0A84FF?style=for-the-badge)](https://developer.android.com/media/media3)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
@@ -70,8 +70,8 @@ All customization options are organized into **7 clean categories** under **Sett
    - **Artwork & Backdrop:** 5 framing modes (*Full Bleed*, *Framed Card*, *Compact Card*, *Wide Cinematic*, *Circle / Vinyl*), Apple Music pause-shrink spring animation, bottom fade depth, corner radius, shadow, scale (`65%–120%`), vertical offset, side padding, ambient blur, backdrop darkness, and beat pulse.
    - **Scale, Padding & Spacing:** Overall UI scale (`75%–115%`), density, side margin, bottom lift, and individual gaps between Title, Seek Bar, Volume Bar, Audio Quality Pill, and Bottom Actions.
    - **Header, Inline Lyrics & Transport:** Exact title/artist/timestamp font sizes, title-artist gap, alignment, bounce animation, live-toggled inline lyrics (placement, alignment, max lines, size, spacing, opacity), Play/Pause styles (*Clean*, *Solid White*, *Glass*, *Accent*), exact button sizes, surface consistency, and individual bottom row toggles.
-6. **Mini Player Layout** — Like button toggle, artist subtitle, cover shape (*Rounded Square*, *Circle*, *Sharp*), and compact 48 dp mode.
-7. **Effects & Performance** — Search & typing glow, 8 loading spinner styles, 6 launch animations, haptics, pull-to-refresh sound, and High Refresh Rate (120 Hz) mode.
+6. **Mini Player Layout** — YouTube Music circular seek/loading indicator (or Neon ring / Bottom bar / Off), X close button, swipe-down dismiss, IME keyboard auto-lift, Like button toggle, artist subtitle, cover shape (*Rounded Square*, *Circle*, *Sharp*), and compact 48 dp mode.
+7. **Effects & Performance** — Authentic YouTube Music loading spinner & opening disc animation (default), 9 loading spinner styles, 7 launch animations, Search & typing glow, haptics, pull-to-refresh sound, Clear cache utility, and High Refresh Rate (120 Hz) mode.
 
 ---
 

@@ -146,6 +146,10 @@ public final class MeeTunePlayerSkin {
     private final ImageView mHeadMore;
     private final ImageView mLyricsButton;
     private final android.graphics.drawable.Drawable mLyricsButtonBg;
+    private final ImageView mQueueButton;
+    private final android.graphics.drawable.Drawable mQueueButtonBg;
+    @Nullable
+    private String mCanvasSettingKey;
     @Nullable
     private Lyrics mLyrics;
     /** The menu's Lyrics offset, this song's: a positive one lights each line sooner. */
@@ -188,7 +192,7 @@ public final class MeeTunePlayerSkin {
     private void applyArtPlayScale(boolean playing, boolean animate) {
         if (mMode != NORMAL || mArt.getVisibility() != View.VISIBLE || mFlying || SWINGS.containsKey(mArt)) return;
         Context ctx = mRoot.getContext();
-        boolean framed = !mLand && MeeTune.playerArtStyle(ctx) != 0 && !mVideoSong && mCanvasClip == null;
+        boolean framed = !mLand && MeeTune.playerArtStyle(ctx) != 0 && !mVideoSong && (mCanvasClip == null || !canvasTall());
         float target = (framed && MeeTune.playerArtPauseShrink(ctx) && !playing) ? 0.86f : 1f;
         if (mArt.getWidth() > 0 && mArt.getHeight() > 0) {
             mArt.setPivotX(mArt.getWidth() / 2f);
@@ -265,6 +269,8 @@ public final class MeeTunePlayerSkin {
         mHeadMore = mRoot.findViewById(R.id.meetune_player_head_more);
         mLyricsButton = mRoot.findViewById(R.id.meetune_player_lyrics);
         mLyricsButtonBg = mLyricsButton.getBackground();
+        mQueueButton = mRoot.findViewById(R.id.meetune_player_queue);
+        mQueueButtonBg = mQueueButton.getBackground();
         mQueuePage = mRoot.findViewById(R.id.meetune_player_queue_page);
         mQueueClose = mRoot.findViewById(R.id.meetune_player_queue_close);
         mQueueSearch = mRoot.findViewById(R.id.meetune_player_queue_search);
@@ -613,7 +619,9 @@ public final class MeeTunePlayerSkin {
             Context context = mRoot.getContext().getApplicationContext();
             // A plain HTTP stack (not the InnerTube client), the clip kept in the media cache so a loop or replay is free;
             // a music-video loop is a file already on the phone.
-            androidx.media3.datasource.DataSource.Factory http = new androidx.media3.datasource.DefaultHttpDataSource.Factory();
+            androidx.media3.datasource.DataSource.Factory http = new androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
             androidx.media3.datasource.cache.Cache cache = com.newtube.mobile.player.Media3PlayerCache.get(context);
             androidx.media3.datasource.DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(context,
                     cache == null ? http : new androidx.media3.datasource.cache.CacheDataSource.Factory().setCache(cache)
@@ -639,6 +647,7 @@ public final class MeeTunePlayerSkin {
 
                 @Override
                 public void onPlayerError(@androidx.annotation.NonNull androidx.media3.common.PlaybackException error) {
+                    android.util.Log.w("MeeTuneCanvas", "canvas playback error: " + error.getMessage(), error);
                     stopCanvas(); // no clip: the still cover, as for most songs
                 }
             });
@@ -953,12 +962,14 @@ public final class MeeTunePlayerSkin {
         return size.height > size.width;
     }
 
-    /** A tall canvas fills the player; a wide one is a card shown whole, on the pill. */
+    /** A tall canvas fills the player; a square cover fills the card/frame; a wide 16:9 loop fits cleanly. */
     private void canvasShape() {
         boolean tall = canvasTall();
-        mCanvasVideo.setResizeMode(tall ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        androidx.media3.common.VideoSize size = mCanvasPlayer != null ? mCanvasPlayer.getVideoSize() : null;
+        boolean square = size != null && size.height > 0 && size.height >= size.width * 0.9f;
+        mCanvasVideo.setResizeMode((tall || square) ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
-        videoAtFoot(!tall);
+        videoAtFoot(!tall && !square);
         fitArt();
     }
 
@@ -1425,7 +1436,7 @@ public final class MeeTunePlayerSkin {
         if (rootW == 0) return;
         float dp = ctx.getResources().getDisplayMetrics().density;
         int artStyle = MeeTune.playerArtStyle(ctx);
-        boolean framed = artStyle != 0 && !mVideoSong && mCanvasClip == null;
+        boolean framed = artStyle != 0 && !mVideoSong && (mCanvasClip == null || !canvasTall());
         boolean cinematic = artStyle == 3 && framed;
         boolean circle = artStyle == 4 && framed;
         float artScale = MeeTune.playerArtScale(ctx) / 100f;
@@ -2123,17 +2134,9 @@ public final class MeeTunePlayerSkin {
     private boolean mGamesHint;
     @Nullable private String mGamesHintFor;
 
-    /** No lyrics to read: for 6 s the line over the bar offers the games instead (once a song). */
+    /** Games removed from Now Playing. */
     private void offerGames() {
-        String id = mVideoId;
-        if (id == null || id.equals(mGamesHintFor)) return;
-        mGamesHintFor = id;
-        mGamesHint = true;
-        mLineRow.setVisibility(View.VISIBLE);
-        showLine(mRoot.getContext().getString(R.string.meetune_games_offer));
-        mLineRow.postDelayed(() -> {
-            if (mGamesHint && id.equals(mVideoId)) endGamesHint();
-        }, 6000);
+        // Games feature disabled.
     }
 
     private void endGamesHint() {
@@ -2387,7 +2390,7 @@ public final class MeeTunePlayerSkin {
             fade(mArt, !lyrics);
             fade(mPage, lyrics);
             mTitleRow.setVisibility(lyrics ? View.GONE : View.VISIBLE);
-            boolean framed = !mLand && MeeTune.playerArtStyle(mRoot.getContext()) != 0 && !mVideoSong && mCanvasClip == null;
+            boolean framed = !mLand && MeeTune.playerArtStyle(mRoot.getContext()) != 0 && !mVideoSong && (mCanvasClip == null || !canvasTall());
             mRoot.findViewById(R.id.meetune_player_format_space).setVisibility(lyrics || mLand || framed ? View.GONE : View.INVISIBLE);
         }
         int pad = mLyricsButton.getPaddingLeft(); // setBackground swaps in the drawable's padding: keep the icon's 12dp
@@ -2395,6 +2398,11 @@ public final class MeeTunePlayerSkin {
                 ? androidx.core.content.ContextCompat.getDrawable(mRoot.getContext(), R.drawable.meetune_lyrics_on)
                 : mLyricsButtonBg);
         mLyricsButton.setPadding(pad, pad, pad, pad);
+        int qpad = mQueueButton.getPaddingLeft();
+        mQueueButton.setBackground(queue
+                ? androidx.core.content.ContextCompat.getDrawable(mRoot.getContext(), R.drawable.meetune_lyrics_on)
+                : mQueueButtonBg);
+        mQueueButton.setPadding(qpad, qpad, qpad, qpad);
         if (subpage || wasSubpage || from == NORMAL) {
             mLyricsScroll.setVisibility(subpage ? View.GONE : View.VISIBLE);
             mQueuePage.setVisibility(queue ? View.VISIBLE : View.GONE);
@@ -2697,6 +2705,16 @@ public final class MeeTunePlayerSkin {
                     boolean now = row.kind == ROW_NOW;
                     ((TextView) view.findViewById(R.id.meetune_queue_title)).setText(row.video.getTitle());
                     ((TextView) view.findViewById(R.id.meetune_queue_artist)).setText(row.video.getAuthor());
+                    TextView qDur = view.findViewById(R.id.meetune_queue_duration);
+                    if (qDur != null) {
+                        String dur = MeeTune.knownDuration(row.video.videoId);
+                        if ((dur == null || dur.isEmpty()) && row.video.getDurationMs() > 0) {
+                            long s = row.video.getDurationMs() / 1000;
+                            dur = s / 60 + ":" + String.format(java.util.Locale.US, "%02d", s % 60);
+                        }
+                        qDur.setText(dur);
+                        qDur.setVisibility(dur != null && !dur.isEmpty() ? View.VISIBLE : View.GONE);
+                    }
                     images().load(MeeTune.art(row.video)).into((ImageView) view.findViewById(R.id.meetune_queue_art));
                     view.findViewById(R.id.meetune_queue_grip).setVisibility(editable(row.kind) ? View.VISIBLE : now ? View.GONE : View.INVISIBLE);
                     view.findViewById(R.id.meetune_queue_remove).setVisibility(now || editable(row.kind) ? View.VISIBLE : View.GONE);
@@ -2746,7 +2764,7 @@ public final class MeeTunePlayerSkin {
         Context ctx = mRoot.getContext();
         float dp = ctx.getResources().getDisplayMetrics().density;
         float uiScale = MeeTune.playerUiScale(ctx) / 100f;
-        boolean framed = !mLand && MeeTune.playerArtStyle(ctx) != 0 && !mVideoSong && mCanvasClip == null;
+        boolean framed = !mLand && MeeTune.playerArtStyle(ctx) != 0 && !mVideoSong && (mCanvasClip == null || !canvasTall());
 
         // 0. Hide invisible format_space relic in framed modes & ensure controls column isn't stuck at stale focus height
         View formatSpace = mRoot.findViewById(R.id.meetune_player_format_space);
@@ -3518,6 +3536,19 @@ public final class MeeTunePlayerSkin {
         return mRoot.getVisibility() == View.VISIBLE;
     }
 
+    /** True when Lyrics, Full Lyrics, Queue, or Games is open over Now Playing. */
+    boolean hasOpenSubpage() {
+        return isShown() && mMode != NORMAL;
+    }
+
+    /** Closes open Lyrics / Queue / Games back to Now Playing; true if consumed. */
+    boolean closeSubpage() {
+        if (!hasOpenSubpage()) return false;
+        if (mMode == GAMES) backFromGames();
+        else setMode(NORMAL);
+        return true;
+    }
+
     @Nullable
     private TextView mSeekLabel;
     private int mSeekSign;
@@ -3690,6 +3721,20 @@ public final class MeeTunePlayerSkin {
             showExtras(); // back from Customize: its switches & Liquid Glass show at once
             if (mVideo != null && mVideo.videoId != null && !mVideo.videoId.equals(mFullArtFor)) {
                 loadFullArt(mVideo);
+            }
+            Context ctx = mRoot.getContext();
+            String cKey = com.newtube.mobile.ui.meetune.MeeTuneCanvas.covers(ctx) + "|"
+                    + com.newtube.mobile.ui.meetune.MeeTuneCanvas.videoLoops(ctx) + "|"
+                    + com.newtube.mobile.ui.meetune.MeeTuneCanvas.spotifyFirst(ctx);
+            boolean canvasEnabled = com.newtube.mobile.ui.meetune.MeeTuneCanvas.covers(ctx)
+                    || com.newtube.mobile.ui.meetune.MeeTuneCanvas.videoLoops(ctx)
+                    || com.newtube.mobile.ui.meetune.MeeTuneCanvas.spotifyFirst(ctx);
+            if (!cKey.equals(mCanvasSettingKey)) {
+                mCanvasSettingKey = cKey;
+                if (mVideo != null && !mVideoSong) {
+                    if (canvasEnabled) reloadCanvas(mVideo);
+                    else stopCanvas();
+                }
             }
         }
         if (!isShown() || mRoot.getTranslationY() == 0f) return;

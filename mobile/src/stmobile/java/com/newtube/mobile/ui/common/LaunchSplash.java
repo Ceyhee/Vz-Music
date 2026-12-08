@@ -24,17 +24,19 @@ public final class LaunchSplash {
     public static final int TRACE = 3;
     public static final int PILL = 4;
     public static final int RIPPLE = 5;
+    public static final int YOUTUBE_MUSIC = 6;
     private static final String PREFS = "launch_splash";
     private static final String STYLE = "style";
-    private static final long PLAY_MS = 480; // every avd_splash_*'s length
-    private static final long FADE_MS = 180;
+    private static final long PLAY_MS = 480; // standard avd_splash_* length
+    private static final long YTM_PLAY_MS = 620; // authentic YouTube Music disc animation length
+    private static final long FADE_MS = 200;
     private static boolean sPlayed;
 
     private LaunchSplash() {
     }
 
     public static int style(Context context) {
-        return prefs(context).getInt(STYLE, OFF);
+        return prefs(context).getInt(STYLE, YOUTUBE_MUSIC);
     }
 
     public static void setStyle(Context context, int style) {
@@ -47,6 +49,7 @@ public final class LaunchSplash {
 
     private static int drawable(int style) {
         switch (style) {
+            case YOUTUBE_MUSIC: return R.drawable.avd_splash_ytm;
             case GLASS_SHADOW: return R.drawable.avd_splash_shadow;
             case TRACE: return R.drawable.avd_splash_trace;
             case PILL: return R.drawable.avd_splash_pill;
@@ -65,14 +68,20 @@ public final class LaunchSplash {
             return;
         }
         ImageView splash = new ImageView(activity);
-        splash.setBackgroundColor(ContextCompat.getColor(activity, R.color.mobile_color_background));
+        splash.setBackgroundColor(style == YOUTUBE_MUSIC ? 0xFF030303
+                : ContextCompat.getColor(activity, R.color.mobile_color_background));
         splash.setScaleType(ImageView.ScaleType.CENTER);
         splash.setImageResource(drawable(style));
         splash.setClickable(true); // nothing under it takes a tap before it is gone
         ((ViewGroup) activity.getWindow().getDecorView()).addView(splash,
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ((Animatable) splash.getDrawable()).start();
-        splash.animate().alpha(0f).setStartDelay(PLAY_MS).setDuration(FADE_MS).setInterpolator(Motion.STANDARD)
-                .withEndAction(() -> ((ViewGroup) splash.getParent()).removeView(splash));
+        long delay = style == YOUTUBE_MUSIC ? YTM_PLAY_MS : PLAY_MS;
+        splash.animate().alpha(0f).setStartDelay(delay).setDuration(FADE_MS).setInterpolator(Motion.STANDARD)
+                .withEndAction(() -> {
+                    if (splash.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) splash.getParent()).removeView(splash);
+                    }
+                });
     }
 }

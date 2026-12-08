@@ -173,7 +173,7 @@ public final class GlobalTheme {
                 activity.getWindow().setNavigationBarColor(bg);
             }
         }
-        for (int id : new int[] {R.id.meetune_root, R.id.meetune_blur, R.id.meetune_cover_source}) {
+        for (int id : new int[] {R.id.meetune_root, R.id.meetune_blur, R.id.meetune_cover_source, R.id.meetune_suggestions}) {
             View v = activity.findViewById(id);
             if (v != null) v.setBackgroundColor(bg);
         }

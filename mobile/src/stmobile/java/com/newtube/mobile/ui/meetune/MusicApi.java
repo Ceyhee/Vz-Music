@@ -83,6 +83,8 @@ public final class MusicApi {
         /** A download still coming (MeeTune's Downloads): how far, 0..100, and how fast; -1 for none. */
         int downloadPercent = -1;
         String downloadSpeed;
+        /** True when loaded from full YouTube video search (preserves channel + views subtitle). */
+        boolean fullVideo;
 
         boolean playable() {
             return videoId != null;
@@ -94,6 +96,8 @@ public final class MusicApi {
         final List<Item> items = new ArrayList<>();
         String moreBrowseId;
         String moreParams;
+        /** Search shelf's "Show all" filter params (e.g., jumping from All -> Songs / Videos / Albums). */
+        String moreSearchParams;
         /** Album/playlist/artist header: one big item over the tracks. */
         boolean header;
         /** Search's top result: its first item big, with Play and Playlist. */
@@ -239,12 +243,133 @@ public final class MusicApi {
         return null;
     }
 
+    /** One page of Search results (YouTube Music or full YouTube videos) with continuation for infinite scroll. */
+    static final class SearchPage {
+        final List<Shelf> shelves = new ArrayList<>();
+        @Nullable
+        String next;
+    }
+
     static List<Shelf> search(Context context, String query, @Nullable String filter) throws Exception {
-        List<Shelf> shelves = new ArrayList<>();
-        JSONObject body = new JSONObject().put("query", query);
-        if (filter != null) body.put("params", filter);
-        walk(post(context, "search", body).opt("contents"), shelves);
-        return shelves;
+        return searchPage(context, query, filter, null, false).shelves;
+    }
+
+    /**
+     * Full paginated search. When {@code youtubeVideos} is true (the Videos filter tab), queries
+     * YouTube's full WEB search endpoint so ALL YouTube videos (covers, live clips, karaoke, edits,
+     * official MVs, etc.) appear with complete durations and infinite scroll; falls back to YT Music if needed.
+     */
+    static SearchPage searchPage(Context context, String query, @Nullable String filter,
+                                 @Nullable String token, boolean youtubeVideos) throws Exception {
+        if (youtubeVideos) {
+            try {
+                SearchPage yt = searchYouTubeVideos(query, token);
+                if (!yt.shelves.isEmpty() || token != null) return yt;
+            } catch (Exception ignored) {
+                // Fall back to YouTube Music Videos filter if youtube.com fails
+            }
+        }
+        SearchPage page = new SearchPage();
+        JSONObject response;
+        if (token == null) {
+            JSONObject body = new JSONObject().put("query", query);
+            if (filter != null) body.put("params", filter);
+            response = post(context, "search", body);
+        } else {
+            String t = java.net.URLEncoder.encode(token, "UTF-8");
+            response = post(context, "search?ctoken=" + t + "&continuation=" + t + "&type=next", new JSONObject());
+        }
+        walk(response.opt(token == null ? "contents" : "continuationContents"), page.shelves);
+        page.next = extractSearchContinuation(response);
+        return page;
+    }
+
+    @Nullable
+    private static String extractSearchContinuation(JSONObject response) {
+        JSONObject shelf = find(response, "musicShelfRenderer", "musicShelfContinuation",
+                "sectionListRenderer", "sectionListContinuation");
+        if (shelf != null) {
+            JSONArray conts = shelf.optJSONArray("continuations");
+            JSONObject next = obj(conts != null ? conts.optJSONObject(0) : null, "nextContinuationData");
+            if (next != null) {
+                String t = next.optString("continuation", null);
+                if (t != null && !t.isEmpty()) return t;
+            }
+        }
+        JSONObject item = find(response, "continuationItemRenderer");
+        JSONObject cmd = obj(item, "continuationEndpoint", "continuationCommand");
+        if (cmd != null) {
+            String t = cmd.optString("token", null);
+            if (t != null && !t.isEmpty()) return t;
+        }
+        return null;
+    }
+
+    /** Full YouTube video search (www.youtube.com/youtubei/v1/search) with durations and pagination. */
+    private static SearchPage searchYouTubeVideos(String query, @Nullable String token) throws Exception {
+        SimpleDateFormat day = new SimpleDateFormat("yyyyMMdd", Locale.US);
+        day.setTimeZone(TimeZone.getTimeZone("UTC"));
+        String version = "2." + day.format(new Date()) + ".01.00";
+        LocaleManager locale = LocaleManager.instance();
+        JSONObject client = new JSONObject()
+                .put("clientName", "WEB")
+                .put("clientVersion", version)
+                .put("hl", locale.getLanguage());
+        String country = locale.getCountry();
+        if (country != null && country.matches("[A-Z]{2}")) client.put("gl", country);
+        JSONObject body = new JSONObject().put("context", new JSONObject().put("client", client));
+        if (token != null) body.put("continuation", token);
+        else body.put("query", query);
+        Request req = new Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(RequestBody.create(body.toString(), JSON))
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .header("User-Agent", UA)
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", version)
+                .build();
+        JSONObject response = execute(req, null);
+        List<JSONObject> renderers = new ArrayList<>();
+        collect(response, "videoRenderer", renderers, 0);
+        Shelf shelf = new Shelf();
+        for (JSONObject r : renderers) {
+            String vid = r.optString("videoId", null);
+            String title = text(r.opt("title"));
+            if (vid == null || title == null || title.isEmpty()) continue;
+            Item item = new Item();
+            item.kind = SONG;
+            item.fullVideo = true;
+            item.videoId = vid;
+            item.title = title;
+            item.artist = text(r.opt("ownerText"));
+            if (item.artist == null) item.artist = text(r.opt("longBylineText"));
+            StringBuilder sub = new StringBuilder();
+            if (item.artist != null && !item.artist.isEmpty()) sub.append(item.artist);
+            String views = text(r.opt("shortViewCountText"));
+            if (views != null && !views.isEmpty()) {
+                if (sub.length() > 0) sub.append(" • ");
+                sub.append(views);
+            }
+            String published = text(r.opt("publishedTimeText"));
+            if (published != null && !published.isEmpty()) {
+                if (sub.length() > 0) sub.append(" • ");
+                sub.append(published);
+            }
+            item.subtitle = sub.toString();
+            item.duration = text(r.opt("lengthText"));
+            item.art = thumb(r);
+            shelf.items.add(item);
+        }
+        SearchPage page = new SearchPage();
+        if (!shelf.items.isEmpty()) page.shelves.add(shelf);
+        JSONObject contItem = find(response, "continuationItemRenderer");
+        JSONObject cmd = obj(contItem, "continuationEndpoint", "continuationCommand");
+        if (cmd != null) {
+            String t = cmd.optString("token", null);
+            if (t != null && !t.isEmpty()) page.next = t;
+        }
+        return page;
     }
 
     /** What music.youtube.com suggests as {@code input} is typed: words to search, then songs, albums and artists. */
@@ -314,11 +439,30 @@ public final class MusicApi {
             item.videoId = renderer.optString("videoId", null);
             item.title = text(renderer.opt("title"));
             item.subtitle = text(renderer.opt("longBylineText"));
+            item.duration = text(renderer.opt("lengthText"));
             item.art = thumb(renderer);
             item.playlistId = playlistId;
             links(item, renderer.opt("longBylineText"));
             if (item.artistId != null) item.artist = artists(renderer.opt("longBylineText"));
+            if (item.videoId != null && item.duration != null) MeeTune.rememberDuration(item.videoId, item.duration);
             if (item.videoId != null && item.title != null) out.add(item);
+        }
+        return out;
+    }
+
+    /** Batch-fetches song/video durations via YouTube Music's music/get_queue (up to 40 IDs in one call). */
+    static java.util.Map<String, String> fetchDurations(Context context, List<String> videoIds) throws Exception {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        if (videoIds == null || videoIds.isEmpty()) return out;
+        JSONArray ids = new JSONArray();
+        for (int i = 0; i < Math.min(40, videoIds.size()); i++) ids.put(videoIds.get(i));
+        JSONObject response = post(context, "music/get_queue", new JSONObject().put("videoIds", ids));
+        List<JSONObject> list = new ArrayList<>();
+        panels(response, list, 0);
+        for (JSONObject r : list) {
+            String vid = r.optString("videoId", null);
+            String dur = text(r.opt("lengthText"));
+            if (vid != null && dur != null && !dur.isEmpty()) out.put(vid, dur);
         }
         return out;
     }
@@ -616,7 +760,7 @@ public final class MusicApi {
             add(out, shelf);
             return;
         }
-        JSONObject list = first(o, "musicShelfRenderer", "musicPlaylistShelfRenderer");
+        JSONObject list = first(o, "musicShelfRenderer", "musicPlaylistShelfRenderer", "musicShelfContinuation");
         if (list != null) {
             Shelf shelf = new Shelf();
             shelf.title = text(list.opt("title"));
@@ -626,6 +770,9 @@ public final class MusicApi {
             if (more != null) {
                 shelf.moreBrowseId = more.optString("browseId", null);
                 shelf.moreParams = more.optString("params", null);
+            } else {
+                JSONObject searchMore = obj(list, "bottomEndpoint", "searchEndpoint");
+                if (searchMore != null) shelf.moreSearchParams = searchMore.optString("params", null);
             }
             items(list.optJSONArray("contents"), shelf);
             add(out, shelf);
@@ -654,6 +801,13 @@ public final class MusicApi {
             Item item = new Item();
             item.title = text(card.opt("title"));
             item.subtitle = text(card.opt("subtitle"));
+            if (item.subtitle != null) {
+                String extracted = lastTime(item.subtitle);
+                if (extracted != null) {
+                    item.duration = extracted;
+                    item.subtitle = item.subtitle.replaceFirst("\\s*[•·]\\s*" + java.util.regex.Pattern.quote(extracted) + "\\s*$", "").trim();
+                }
+            }
             item.art = thumb(obj(card, "thumbnail", "musicThumbnailRenderer"));
             endpoint(item, card.optJSONObject("onTap"));
             endpoint(item, firstRunEndpoint(card.opt("title")));
@@ -661,6 +815,7 @@ public final class MusicApi {
             item.artist = artists(card.opt("subtitle"));
             links(item, card.opt("subtitle"));
             item.explicit = explicit(card.optJSONArray("subtitleBadges"));
+            if (item.videoId != null && item.duration != null) MeeTune.rememberDuration(item.videoId, item.duration);
             Shelf shelf = new Shelf();
             shelf.top = true;
             shelf.title = text(path(card, "header", "musicCardShelfHeaderBasicRenderer", "title"));
@@ -700,6 +855,13 @@ public final class MusicApi {
             item.art = thumb(obj(r, "thumbnailRenderer", "musicThumbnailRenderer"));
             links(item, r.opt("subtitle"));
             endpoint(item, r.optJSONObject("navigationEndpoint"));
+            if (item.subtitle != null) {
+                String extracted = lastTime(item.subtitle);
+                if (extracted != null) {
+                    item.duration = extracted;
+                    item.subtitle = item.subtitle.replaceFirst("\\s*[•·]\\s*" + java.util.regex.Pattern.quote(extracted) + "\\s*$", "").trim();
+                }
+            }
         } else if ((r = wrapper.optJSONObject("musicResponsiveListItemRenderer")) != null) {
             JSONArray columns = r.optJSONArray("flexColumns");
             StringBuilder subtitle = new StringBuilder();
@@ -721,6 +883,13 @@ public final class MusicApi {
             if (fixed != null && fixed.length() > 0) {
                 item.duration = text(path(fixed.optJSONObject(0), "musicResponsiveListItemFixedColumnRenderer", "text"));
             }
+            if ((item.duration == null || item.duration.isEmpty()) && item.subtitle != null) {
+                String extracted = lastTime(item.subtitle);
+                if (extracted != null) {
+                    item.duration = extracted;
+                    item.subtitle = item.subtitle.replaceFirst("\\s*[•·]\\s*" + java.util.regex.Pattern.quote(extracted) + "\\s*$", "").trim();
+                }
+            }
             item.art = thumb(obj(r, "thumbnail", "musicThumbnailRenderer"));
             item.explicit = explicit(r.optJSONArray("badges"));
             JSONObject data = r.optJSONObject("playlistItemData");
@@ -739,11 +908,21 @@ public final class MusicApi {
             item.kind = SONG;
             item.title = text(r.opt("title"));
             item.subtitle = text(r.opt("subtitle"));
+            if (item.subtitle != null) {
+                String extracted = lastTime(item.subtitle);
+                if (extracted != null) {
+                    item.duration = extracted;
+                    item.subtitle = item.subtitle.replaceFirst("\\s*[•·]\\s*" + java.util.regex.Pattern.quote(extracted) + "\\s*$", "").trim();
+                }
+            }
             item.art = thumb(obj(r, "thumbnail", "musicThumbnailRenderer"));
             endpoint(item, r.optJSONObject("onTap"));
             if (item.videoId == null) item.kind = CARD;
         } else {
             return null;
+        }
+        if (item.videoId != null && item.duration != null && !item.duration.isEmpty()) {
+            MeeTune.rememberDuration(item.videoId, item.duration);
         }
         return item.title != null && (item.videoId != null || item.browseId != null) ? item : null;
     }

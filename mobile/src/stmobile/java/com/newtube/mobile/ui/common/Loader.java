@@ -15,6 +15,7 @@ import com.liskovsoft.smartyoutubetv2.tv.R;
  * at the time are rebuilt on their next resume, the player keeps its spinner until it reopens.
  */
 public final class Loader {
+    public static final String YTM = "ytm";
     public static final String NEON = "neon";
     public static final String FROSTED = "frosted";
     public static final String COOKIE = "cookie";
@@ -31,7 +32,7 @@ public final class Loader {
     }
 
     public static String current(Context context) {
-        return prefs(context).getString(KEY, NEON);
+        return prefs(context).getString(KEY, YTM);
     }
 
     public static void set(Context context, String loader) {
@@ -41,19 +42,23 @@ public final class Loader {
     /** The loader's drawable, for the picker's tiles. */
     @DrawableRes
     public static int drawable(String loader) {
-        return FROSTED.equals(loader) ? R.drawable.avd_frosted_ring
+        return YTM.equals(loader) ? R.drawable.avd_ytm_spinner
+                : NEON.equals(loader) ? R.drawable.avd_neon_ring
+                : FROSTED.equals(loader) ? R.drawable.avd_frosted_ring
                 : COOKIE.equals(loader) ? R.drawable.meetube_loader
                 : FROSTED_COOKIE.equals(loader) ? R.drawable.avd_frosted_cookie
                 : LIQUID_RING.equals(loader) ? R.drawable.avd_liquid_ring
                 : GLASS_ORB.equals(loader) ? R.drawable.avd_glass_orb
                 : MORPHING_BLOB.equals(loader) ? R.drawable.avd_morphing_blob
-                : GLASS_ORBIT.equals(loader) ? R.drawable.avd_glass_orbit : R.drawable.avd_neon_ring;
+                : GLASS_ORBIT.equals(loader) ? R.drawable.avd_glass_orbit : R.drawable.avd_ytm_spinner;
     }
 
-    /** Puts the picked loader into {@code theme}; the neon ring is the base theme's own. */
+    /** Puts the picked loader into {@code theme}; YouTube Music spinner is the base default. */
     static void applyTo(Context context, Resources.Theme theme) {
         String loader = current(context);
-        int overlay = FROSTED.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_Frosted
+        int overlay = YTM.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_YouTubeMusic
+                : NEON.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_Neon
+                : FROSTED.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_Frosted
                 : COOKIE.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_Cookie
                 : FROSTED_COOKIE.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_FrostedCookie
                 : LIQUID_RING.equals(loader) ? R.style.ThemeOverlay_MeeTube_Loader_LiquidRing

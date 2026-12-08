@@ -57,6 +57,8 @@ public class HapticSwipeRefreshLayout extends SwipeRefreshLayout {
     /** The pull is past the refresh point: letting go now refreshes. */
     private boolean mEngaged;
     private long mLastClickAt;
+    @Nullable
+    private Drawable mLoader;
 
     public HapticSwipeRefreshLayout(@NonNull Context context) {
         this(context, null);
@@ -77,23 +79,50 @@ public class HapticSwipeRefreshLayout extends SwipeRefreshLayout {
             return;
         }
         try {
+            mLoader = loader;
             ImageView circle = (ImageView) circleField.get(this);
-            int pad = Math.round(4 * getResources().getDisplayMetrics().density);
+            float dp = getResources().getDisplayMetrics().density;
+            boolean ytm = Loader.YTM.equals(Loader.current(context));
+            int pad = Math.round((ytm ? 7 : 4) * dp);
             circle.setPadding(pad, pad, pad, pad);
             circle.setImageDrawable(loader);
-            circle.setBackground(glass());
-            circle.setElevation(0); // a shadow under see-through glass shows through it as a grey blot
-            if (loader instanceof Animatable) {
-                ((Animatable) loader).start(); // loops forever; drawn only while the circle shows
+            if (ytm) {
+                circle.setBackground(ytmDisc(context));
+                circle.setElevation(4f * dp);
+            } else {
+                circle.setBackground(glass());
+                circle.setElevation(0); // a shadow under see-through glass shows through it as a grey blot
             }
+            ensureLoaderRunning();
         } catch (IllegalAccessException | RuntimeException e) {
             // keep the stock arrow
+        }
+    }
+
+    private void ensureLoaderRunning() {
+        if (mLoader instanceof Animatable && !((Animatable) mLoader).isRunning()) {
+            ((Animatable) mLoader).start();
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ensureLoaderRunning();
+    }
+
+    @Override
+    public void setRefreshing(boolean refreshing) {
+        super.setRefreshing(refreshing);
+        if (refreshing) {
+            ensureLoaderRunning();
         }
     }
 
     @Override
     public void onNestedPreScroll(View target, int dx, int dy, int[] consumed) {
         super.onNestedPreScroll(target, dx, dy, consumed);
+        ensureLoaderRunning();
         follow(nestedPull());
     }
 
@@ -101,6 +130,7 @@ public class HapticSwipeRefreshLayout extends SwipeRefreshLayout {
     public void onNestedScroll(@NonNull View target, int dxConsumed, int dyConsumed, int dxUnconsumed,
             int dyUnconsumed, int type, @NonNull int[] consumed) {
         super.onNestedScroll(target, dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, type, consumed);
+        ensureLoaderRunning();
         follow(nestedPull());
     }
 
@@ -118,6 +148,7 @@ public class HapticSwipeRefreshLayout extends SwipeRefreshLayout {
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             mEngaged = false;
         } else if (action == MotionEvent.ACTION_MOVE) {
+            ensureLoaderRunning();
             follow(touchPull(ev));
         }
         return handled;
@@ -141,6 +172,17 @@ public class HapticSwipeRefreshLayout extends SwipeRefreshLayout {
         } else if (!engaged) {
             Haptics.tension(this, pull / distance);
         }
+    }
+
+    /** Clean Material circular disc for the authentic YouTube Music pull-to-refresh spinner. */
+    private Drawable ytmDisc(Context context) {
+        boolean light = ThemeMode.isLight(context);
+        float dp = getResources().getDisplayMetrics().density;
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(light ? 0xFFFFFFFF : 0xFF242424);
+        disc.setStroke(Math.max(1, Math.round(0.75f * dp)), light ? 0x1A000000 : 0x22FFFFFF);
+        return disc;
     }
 
     /**

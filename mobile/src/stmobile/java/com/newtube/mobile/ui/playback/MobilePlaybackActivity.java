@@ -3124,6 +3124,9 @@ public class MobilePlaybackActivity extends MobileActivity
             mMoreVideos.close();
             return;
         }
+        if (mMeeTune != null && mMeeTune.closeSubpage()) {
+            return;
+        }
         if (mControlsVisible && com.newtube.mobile.ui.common.FocusRing.isTv(this)) {
             hideControls(); // MEETUBE(tv): the remote's Back closes the controls before it leaves the video
             return;
@@ -3325,6 +3328,10 @@ public class MobilePlaybackActivity extends MobileActivity
         if (mPortraitFull && !isLandscape()) {
             // MEETUBE(fullscreen): Back here only leaves the vertical fullscreen (handleBack), so no
             // minimize preview - it was left mid-shrink with every gesture locked out.
+            return;
+        }
+        if (mMeeTune != null && mMeeTune.hasOpenSubpage()) {
+            // Back closes Queue or Lyrics first, never starts minimizing Now Playing.
             return;
         }
         beginMinimizeMorph();
@@ -4470,8 +4477,9 @@ public class MobilePlaybackActivity extends MobileActivity
                 mCommentsKey != null && com.newtube.mobile.ui.meetune.MeeTune.playerComments(this)
                         ? new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_watch_comment,
                         R.string.mobile_comments_title, this::openMeeTuneComments) : null,
-                new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_meetune_games,
-                        R.string.meetune_games, () -> mMeeTune.openGames(this)),
+                new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_settings_quality,
+                        R.string.meetune_audio_quality, () -> com.newtube.mobile.ui.meetune.MeeTuneSongMenu.audioQualityLabel(this),
+                        () -> com.newtube.mobile.ui.meetune.MeeTuneSongMenu.audioQuality(this)),
                 new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_player_sleep_timer,
                         R.string.mobile_player_sleep_timer, this::showSleepTimerSheet),
                 new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_player_speed,
@@ -4479,9 +4487,24 @@ public class MobilePlaybackActivity extends MobileActivity
                 new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_player_volume_up,
                         R.string.meetune_volume, this::playerVolumeLabel, this::showVolumeSheet),
                 com.newtube.mobile.ui.meetune.MeeTuneSongMenu.karaoke(this),
-                new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_meetune_video, R.string.meetune_canvas,
-                        () -> com.newtube.mobile.ui.meetune.MeeTuneSongMenu.canvas(this, video, mMeeTune.canvasIsLoop(),
-                                () -> mMeeTune.reloadCanvas(video))),
+                new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_meetune_album, R.string.meetune_canvas_covers,
+                        () -> getString(com.newtube.mobile.ui.meetune.MeeTuneCanvas.covers(this) ? R.string.mobile_menu_on : R.string.mobile_menu_off),
+                        () -> {
+                            boolean next = !com.newtube.mobile.ui.meetune.MeeTuneCanvas.covers(this);
+                            com.newtube.mobile.ui.meetune.MeeTuneCanvas.setCovers(this, next);
+                            com.newtube.mobile.ui.meetune.MeeTuneCanvas.clearMisses();
+                            mMeeTune.reloadCanvas(video);
+                        }).onLongPress(() -> com.newtube.mobile.ui.meetune.MeeTuneSongMenu.canvas(this, video,
+                                mMeeTune.canvasIsLoop(), () -> mMeeTune.reloadCanvas(video))),
+                new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_meetune_video, R.string.meetune_canvas_video,
+                        () -> getString(com.newtube.mobile.ui.meetune.MeeTuneCanvas.videoLoops(this) ? R.string.mobile_menu_on : R.string.mobile_menu_off),
+                        () -> {
+                            boolean next = !com.newtube.mobile.ui.meetune.MeeTuneCanvas.videoLoops(this);
+                            com.newtube.mobile.ui.meetune.MeeTuneCanvas.setVideoLoops(this, next);
+                            com.newtube.mobile.ui.meetune.MeeTuneCanvas.clearMisses();
+                            mMeeTune.reloadCanvas(video);
+                        }).onLongPress(() -> com.newtube.mobile.ui.meetune.MeeTuneSongMenu.canvas(this, video,
+                                mMeeTune.canvasIsLoop(), () -> mMeeTune.reloadCanvas(video))),
                 new com.newtube.mobile.ui.meetune.MeeTuneSongMenu.Row(R.drawable.ic_meetune_ambient, R.string.meetune_ambient,
                         () -> getString(com.newtube.mobile.ui.meetune.MeeTune.ambient(this) ? R.string.mobile_menu_on : R.string.mobile_menu_off),
                         () -> {
@@ -8014,7 +8037,8 @@ public class MobilePlaybackActivity extends MobileActivity
     }
 
     private void setPortraitFull(boolean on) {
-        if (on == mPortraitFull || (on && (isLandscape() || isShortsMode() || mIsInPip || mPipEnterPending))) {
+        if (on == mPortraitFull || (on && (isLandscape() || isShortsMode() || mIsInPip || mPipEnterPending
+                || (mMeeTune != null && mMeeTune.isShown())))) {
             return;
         }
         mPortraitFull = on;
@@ -8305,7 +8329,8 @@ public class MobilePlaybackActivity extends MobileActivity
 
     /** A touch on the watch page while it rests at its top (the title row is in view). */
     private boolean canPullToPortraitFull(android.view.MotionEvent event) {
-        if (mWatchScroll == null || mWatchScroll.getVisibility() != View.VISIBLE || mWatchScroll.getScrollY() != 0
+        if ((mMeeTune != null && mMeeTune.isShown())
+                || mWatchScroll == null || mWatchScroll.getVisibility() != View.VISIBLE || mWatchScroll.getScrollY() != 0
                 || mTallBoxCollapse > 0 // the pull grows the box first (#36)
                 || isLandscape() || isTallMode() || mIsInPip || mClosing || mMorphFraction != 0f
                 || (mCommentsPanel != null && mCommentsPanel.isOpen())

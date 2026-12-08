@@ -3,11 +3,12 @@ package com.newtube.mobile.ui.browse;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
+import androidx.annotation.Nullable;
+
 /**
- * MEETUBE(feed-strip): how Home's floating chip row behaves while the feed scrolls. At the top the
- * chips show; scrolling down slides them away; scrolling back up (still down the feed) brings only
- * a small glass arrow, and a tap on it brings the chips. The row keeps its layout height while
- * hidden (INVISIBLE, never GONE) so the feed never jumps under it.
+ * MEETUBE(feed-strip): how Home's floating chip row behaves while the feed scrolls.
+ * When {@code mAlwaysShown} is true, the chips remain visible while scrolling.
+ * When false, scrolling down hides them and scrolling up reveals them directly without an expand arrow.
  */
 public final class ChipBar {
     private static final int SHOWN = 0;
@@ -16,17 +17,30 @@ public final class ChipBar {
     private static final long DURATION_MS = 220;
 
     private final View mRow;
+    @Nullable
     private final View mArrow;
     private final int mSlopPx;
     private boolean mActive;
+    private boolean mAlwaysShown;
     private int mState = SHOWN;
     private int mTravel; // signed scroll distance since the last change of direction
 
-    public ChipBar(View row, View arrow) {
+    public ChipBar(View row, @Nullable View arrow) {
         mRow = row;
         mArrow = arrow;
         mSlopPx = Math.round(24 * row.getResources().getDisplayMetrics().density);
-        mArrow.setOnClickListener(v -> show());
+        if (mArrow != null) {
+            mArrow.setVisibility(View.GONE);
+            mArrow.setOnClickListener(v -> show());
+        }
+    }
+
+    /** Keep the chip row visible while scrolling when true. */
+    public void setAlwaysShown(boolean alwaysShown) {
+        mAlwaysShown = alwaysShown;
+        if (alwaysShown && mActive) {
+            show();
+        }
     }
 
     /** On for Home and its topics (not over the You panel); off hides both, without animation. */
@@ -36,13 +50,13 @@ public final class ChipBar {
         }
         mActive = active;
         mRow.animate().cancel();
-        mArrow.animate().cancel();
+        if (mArrow != null) mArrow.animate().cancel();
         mState = SHOWN;
         mTravel = 0;
         mRow.setAlpha(1f);
         mRow.setTranslationY(0f);
         mRow.setVisibility(active ? View.VISIBLE : View.GONE);
-        mArrow.setVisibility(View.GONE);
+        if (mArrow != null) mArrow.setVisibility(View.GONE);
     }
 
     boolean isActive() {
@@ -54,7 +68,7 @@ public final class ChipBar {
         if (!mActive) {
             return;
         }
-        if (atTop) {
+        if (mAlwaysShown || atTop) {
             show();
             return;
         }
@@ -65,7 +79,8 @@ public final class ChipBar {
         if (mTravel > mSlopPx && mState != HIDDEN) {
             hide();
         } else if (mTravel < -mSlopPx && mState == HIDDEN) {
-            showArrow();
+            if (mArrow != null) showArrow();
+            else show();
         }
     }
 
@@ -75,7 +90,7 @@ public final class ChipBar {
             return;
         }
         mState = SHOWN;
-        fadeOut(mArrow, View.GONE, 0);
+        if (mArrow != null) fadeOut(mArrow, View.GONE, 0);
         mRow.setVisibility(View.VISIBLE);
         mRow.animate().cancel();
         mRow.animate().alpha(1f).translationY(0f).setDuration(DURATION_MS)
@@ -85,7 +100,7 @@ public final class ChipBar {
     private void hide() {
         boolean fromArrow = mState == ARROW;
         mState = HIDDEN;
-        if (fromArrow) {
+        if (fromArrow && mArrow != null) {
             fadeOut(mArrow, View.GONE, 0);
         } else {
             fadeOut(mRow, View.INVISIBLE, -mRow.getHeight() / 2f);
@@ -93,6 +108,10 @@ public final class ChipBar {
     }
 
     private void showArrow() {
+        if (mArrow == null) {
+            show();
+            return;
+        }
         mState = ARROW;
         mArrow.animate().cancel();
         mArrow.setVisibility(View.VISIBLE);

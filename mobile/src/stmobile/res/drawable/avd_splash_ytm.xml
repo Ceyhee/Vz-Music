@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Authentic YouTube Music launch animation: signature red vinyl disc expands with a crisp white
+     concentric ring, sonic ripple, and center white play triangle (620 ms total). -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="240dp"
+            android:height="240dp"
+            android:viewportWidth="240"
+            android:viewportHeight="240">
+
+            <!-- Subtle outer sonic ripple ring -->
+            <group
+                android:name="ripple_group"
+                android:pivotX="120"
+                android:pivotY="120"
+                android:scaleX="0.85"
+                android:scaleY="0.85">
+                <path
+                    android:name="ripple_path"
+                    android:pathData="M 120,66 A 54,54 0 1,1 119.99,66 Z"
+                    android:strokeAlpha="0"
+                    android:strokeColor="#FFFF0000"
+                    android:strokeWidth="3.5" />
+            </group>
+
+            <!-- Core YouTube Music Red Disc (#FF0000) -->
+            <group
+                android:name="disc_group"
+                android:pivotX="120"
+                android:pivotY="120"
+                android:scaleX="0.2"
+                android:scaleY="0.2">
+                <path
+                    android:name="disc_path"
+                    android:fillAlpha="0"
+                    android:fillColor="#FFFF0000"
+                    android:pathData="M 120,70 A 50,50 0 1,1 119.99,70 Z" />
+            </group>
+
+            <!-- Inner White Concentric Ring (classic YouTube Music emblem ring) -->
+            <group
+                android:name="ring_group"
+                android:pivotX="120"
+                android:pivotY="120"
+                android:scaleX="0.65"
+                android:scaleY="0.65">
+                <path
+                    android:name="ring_path"
+                    android:pathData="M 120,90 A 30,30 0 1,1 119.99,90 Z"
+                    android:strokeAlpha="0"
+                    android:strokeColor="#FFFFFFFF"
+                    android:strokeLineCap="round"
+                    android:strokeWidth="3.4"
+                    android:trimPathEnd="0" />
+            </group>
+
+            <!-- Crisp White Center Play Triangle -->
+            <group
+                android:name="play_group"
+                android:pivotX="120"
+                android:pivotY="120"
+                android:scaleX="0.35"
+                android:scaleY="0.35">
+                <path
+                    android:name="play_path"
+                    android:fillAlpha="0"
+                    android:fillColor="#FFFFFFFF"
+                    android:pathData="M 111,106 L 111,134 L 136,120 Z" />
+            </group>
+
+        </vector>
+    </aapt:attr>
+
+    <!-- 0-340ms: Red disc pops in with slight overshoot -->
+    <target android:name="disc_group">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="340"
+                    android:propertyName="scaleX"
+                    android:valueType="floatType">
+                    <propertyValuesHolder android:propertyName="scaleX">
+                        <keyframe android:fraction="0" android:value="0.2" />
+                        <keyframe
+                            android:fraction="0.72"
+                            android:interpolator="@android:interpolator/fast_out_slow_in"
+                            android:value="1.05" />
+                        <keyframe
+                            android:fraction="1"
+                            android:interpolator="@android:interpolator/fast_out_slow_in"
+                            android:value="1.0" />
+                    </propertyValuesHolder>
+                </objectAnimator>
+                <objectAnimator
+                    android:duration="340"
+                    android:propertyName="scaleY"
+                    android:valueType="floatType">
+                    <propertyValuesHolder android:propertyName="scaleY">
+                        <keyframe android:fraction="0" android:value="0.2" />
+                        <keyframe
+                            android:fraction="0.72"
+                            android:interpolator="@android:interpolator/fast_out_slow_in"
+                            android:value="1.05" />
+                        <keyframe
+                            android:fraction="1"
+                            android:interpolator="@android:interpolator/fast_out_slow_in"
+                            android:value="1.0" />
+                    </propertyValuesHolder>
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="disc_path">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="200"
+                android:propertyName="fillAlpha"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- 120-440ms: Inner white ring draws & settles -->
+    <target android:name="ring_group">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="320"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleX"
+                    android:startOffset="100"
+                    android:valueFrom="0.65"
+                    android:valueTo="1.0" />
+                <objectAnimator
+                    android:duration="320"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:startOffset="100"
+                    android:valueFrom="0.65"
+                    android:valueTo="1.0" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="ring_path">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="160"
+                    android:propertyName="strokeAlpha"
+                    android:startOffset="100"
+                    android:valueFrom="0"
+                    android:valueTo="1" />
+                <objectAnimator
+                    android:duration="340"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="trimPathEnd"
+                    android:startOffset="100"
+                    android:valueFrom="0"
+                    android:valueTo="1" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <!-- 180-460ms: Play triangle scales cleanly into center -->
+    <target android:name="play_group">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="280"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleX"
+                    android:startOffset="180"
+                    android:valueFrom="0.35"
+                    android:valueTo="1.0" />
+                <objectAnimator
+                    android:duration="280"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleY"
+                    android:startOffset="180"
+                    android:valueFrom="0.35"
+                    android:valueTo="1.0" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="play_path">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="180"
+                android:propertyName="fillAlpha"
+                android:startOffset="180"
+                android:valueFrom="0"
+                android:valueTo="1" />
+        </aapt:attr>
+    </target>
+
+    <!-- 240-600ms: Soft outer sonic ripple expands and fades -->
+    <target android:name="ripple_group">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="360"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleX"
+                    android:startOffset="240"
+                    android:valueFrom="0.9"
+                    android:valueTo="1.38" />
+                <objectAnimator
+                    android:duration="360"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:startOffset="240"
+                    android:valueFrom="0.9"
+                    android:valueTo="1.38" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="ripple_path">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="360"
+                android:propertyName="strokeAlpha"
+                android:startOffset="240"
+                android:valueType="floatType">
+                <propertyValuesHolder android:propertyName="strokeAlpha">
+                    <keyframe android:fraction="0" android:value="0" />
+                    <keyframe android:fraction="0.25" android:value="0.45" />
+                    <keyframe android:fraction="1" android:value="0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+</animated-vector>
