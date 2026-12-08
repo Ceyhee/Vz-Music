@@ -208,8 +208,14 @@ public class GlassView extends FrameLayout {
     @Nullable private Object mLens;
     @Nullable private Object mHighlight;
 
+    private boolean needsLiveRedraw() {
+        return mSource != null && isShown() && getAlpha() >= 0.01f && mGlassShown
+                && mSurfaceMode != SURFACE_BARE && mSurfaceMode != SURFACE_MATTE
+                && !(mOnGlass && !mLiquid) && !BatterySaver.lite();
+    }
+
     private final ViewTreeObserver.OnPreDrawListener mTrackPosition = () -> {
-        if (mSource != null && hasMoved()) {
+        if (needsLiveRedraw() && hasMoved()) {
             invalidate(); // re-record at the new offset
         }
         return true;
@@ -218,10 +224,10 @@ public class GlassView extends FrameLayout {
     /**
      * MEETUBE(nav style): the blur's layer is only redrawn when this node is dirty, so a page that
      * scrolled under a still bar showed a frost a few frames old (plain on the clear Glassy tint, as
-     * a smear trailing the page). Any scroll in the window re-records it.
+     * a smear trailing the page). Any scroll in the window re-records visible live glass only.
      */
     private final ViewTreeObserver.OnScrollChangedListener mTrackScroll = () -> {
-        if (mSource != null) {
+        if (needsLiveRedraw()) {
             invalidate();
         }
     };

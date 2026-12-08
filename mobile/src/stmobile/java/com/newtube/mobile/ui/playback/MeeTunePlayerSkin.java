@@ -2715,7 +2715,8 @@ public final class MeeTunePlayerSkin {
                         qDur.setText(dur);
                         qDur.setVisibility(dur != null && !dur.isEmpty() ? View.VISIBLE : View.GONE);
                     }
-                    images().load(MeeTune.art(row.video)).into((ImageView) view.findViewById(R.id.meetune_queue_art));
+                    String qArt = com.newtube.mobile.ui.meetune.MusicApi.sized(MeeTune.art(row.video), 226);
+                    images().load(qArt).override(226, 226).into((ImageView) view.findViewById(R.id.meetune_queue_art));
                     view.findViewById(R.id.meetune_queue_grip).setVisibility(editable(row.kind) ? View.VISIBLE : now ? View.GONE : View.INVISIBLE);
                     view.findViewById(R.id.meetune_queue_remove).setVisibility(now || editable(row.kind) ? View.VISIBLE : View.GONE);
                     view.findViewById(R.id.meetune_queue_remove).setOnClickListener(v -> removeFromQueue(row));

@@ -432,11 +432,11 @@ final class MeeTuneMiniPill {
         mTitle.setText(video.title);
         if (changed && mSwipe != null) mSwipe.songChanged();
         mArtist.setText(video.author);
-        String art = MusicApi.sized(MeeTune.art(video), 544);
+        String art = MusicApi.sized(MeeTune.art(video), 256);
         if (!Objects.equals(art, mArtUrl)) {
             mArtUrl = art;
             com.bumptech.glide.RequestManager rm = Glide.with(mArt);
-            com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = rm.load(art);
+            com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = rm.load(art).override(256, 256);
             String sd = MusicApi.ytimgVariant(art, "sddefault");
             String hq = MusicApi.ytimgVariant(art, "hqdefault");
             if (sd != null && hq != null) req = req.error(rm.load(sd).error(rm.load(hq)));

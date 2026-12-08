@@ -154,12 +154,13 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             Glass.blur(findViewById(id), source);
         }
         com.newtube.mobile.ui.common.GlassView topFrost = mTopFrost;
-        topFrost.setBlur(24f);
+        topFrost.setBlur(14f);
         if (!mYouTubeBar) topFrost.setTint(Glass.barTint(this)); // a dark (light theme: white) frost, not washed out
         Glass.blur(topFrost, source);
 
         mAdapter = new MeeTuneAdapter(this);
         mList.setLayoutManager(new LinearLayoutManager(this));
+        mList.setItemViewCacheSize(6);
         mList.setAdapter(mAdapter);
         mList.addItemDecoration(mAdapter.dividers(this));
         // Pull to refresh: single YouTube Music pull spinner only (never double-spawned with center spinner).
@@ -188,28 +189,34 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
                 followBackdrop();
                 syncTopFrost();
                 mChipBar.onScrolled(dy, !view.canScrollVertically(-1));
-                if (dy > 0 && current() == mTabs[SEARCH] && mSearchNext != null && !mSearchLoadingMore) {
+                if (dy > 0) {
                     LinearLayoutManager lm = (LinearLayoutManager) view.getLayoutManager();
-                    if (lm != null && lm.findLastVisibleItemPosition() >= mAdapter.getItemCount() - 6) {
-                        loadMoreSearch();
+                    if (lm != null) {
+                        int last = lm.findLastVisibleItemPosition();
+                        int count = mAdapter.getItemCount();
+                        if (current() == mTabs[SEARCH] && mSearchNext != null && !mSearchLoadingMore && last >= count - 6) {
+                            loadMoreSearch();
+                        } else if (mStack.isEmpty() && current() == mTabs[HOME] && mHomeChip == 0 && last >= count - 4) {
+                            MeeTune.loadMoreHome(MeeTuneActivity.this);
+                        }
                     }
                 }
             }
         });
-        // As MeeTube Home's: chips slide away on scroll down, and the frost's bottom follows them up.
-        View topRow = findViewById(R.id.meetune_top);
-        topFrost.getViewTreeObserver().addOnPreDrawListener(() -> {
-            float bottom = topRow.getBottom();
-            if (mTopChips.getVisibility() == View.VISIBLE) {
-                bottom = Math.max(bottom, mTopChips.getTop() + mTopChips.getTranslationY()
-                        + mTopChips.getHeight() * mTopChips.getAlpha());
-            }
-            // Only YouTube mode's flat bar follows them; the progressive frost stays put, as Search's
-            // (sliding up, its dark top went under the status bar and the row kept only the faint tail).
-            float slide = mYouTubeBar ? Math.min(0f, bottom - topFrost.getBottom()) : 0f;
-            if (topFrost.getTranslationY() != slide) topFrost.setTranslationY(slide);
-            return true;
-        });
+        // Only YouTube mode's flat top bar slides with the chips; avoid a per-frame PreDraw listener in Liquid Glass mode.
+        if (mYouTubeBar) {
+            View topRow = findViewById(R.id.meetune_top);
+            topFrost.getViewTreeObserver().addOnPreDrawListener(() -> {
+                float bottom = topRow.getBottom();
+                if (mTopChips.getVisibility() == View.VISIBLE) {
+                    bottom = Math.max(bottom, mTopChips.getTop() + mTopChips.getTranslationY()
+                            + mTopChips.getHeight() * mTopChips.getAlpha());
+                }
+                float slide = Math.min(0f, bottom - topFrost.getBottom());
+                if (topFrost.getTranslationY() != slide) topFrost.setTranslationY(slide);
+                return true;
+            });
+        }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             float blur = MeeTuneAdapter.dp(this, 40);
             findViewById(R.id.meetune_backdrop).setRenderEffect(
@@ -991,7 +998,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         backdrop.setVisibility(View.VISIBLE);
         backdrop.setTranslationY(0f);
         // Crisp scaled backdrop for page headers (Android 12+ applies GPU blur cleanly).
-        Glide.with(backdrop).load(MusicApi.sized(art, 800)).override(240).into(backdrop);
+        Glide.with(backdrop).load(MusicApi.sized(art, 256)).override(240).into(backdrop);
     }
 
     /** The backdrop rides with the page's head; gone once the head scrolls away. */
@@ -1936,7 +1943,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             mTopFrost.setTint(androidx.core.content.ContextCompat.getColor(this, R.color.meetube_glass_tint));
             mTopFrost.setFadeBottom(MeeTuneAdapter.dp(this, SETTINGS_FADE_DP));
         } else if (!mYouTubeBar) {
-            mTopFrost.setBlur(24f);
+            mTopFrost.setBlur(14f);
             mTopFrost.setTint(Glass.barTint(this));
             // Progressive: full under the status bar, then thinning out over the row (and chips) to nothing.
             mTopFrost.setFadeBottom(frost - mStatusTop);

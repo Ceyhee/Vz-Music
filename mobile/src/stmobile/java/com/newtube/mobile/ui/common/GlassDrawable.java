@@ -56,6 +56,7 @@ public final class GlassDrawable extends Drawable {
     private final Paint mNoise = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mRim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mShape = new RectF();
+    private final Outline mOutline = new Outline();
     private final int[] mLoc = new int[2];
     private final int[] mSourceLoc = new int[2];
     private int mRecordedX = Integer.MIN_VALUE;
@@ -228,13 +229,28 @@ public final class GlassDrawable extends Drawable {
                     RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(saturate)), Shader.TileMode.CLAMP));
             mNode.setClipToOutline(true);
             // re-sample when the button moves over the video (a rotation re-centres the transport)
-            // ...and when the source starts or stops sampling (HDR output)
-            host.getViewTreeObserver().addOnPreDrawListener(() -> {
-                if (host.isShown() && (mSampled != mSource.sampling || moved())) {
+            // ...and when the source starts or stops sampling (HDR output). Attached/detached cleanly.
+            android.view.ViewTreeObserver.OnPreDrawListener preDraw = () -> {
+                if (host.isShown() && host.getAlpha() >= 0.01f && !mPaused
+                        && (mSampled != mSource.sampling || moved())) {
                     invalidateSelf();
                 }
                 return true;
+            };
+            host.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(@NonNull View v) {
+                    v.getViewTreeObserver().addOnPreDrawListener(preDraw);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(@NonNull View v) {
+                    v.getViewTreeObserver().removeOnPreDrawListener(preDraw);
+                }
             });
+            if (host.isAttachedToWindow()) {
+                host.getViewTreeObserver().addOnPreDrawListener(preDraw);
+            }
         }
     }
 
@@ -262,8 +278,8 @@ public final class GlassDrawable extends Drawable {
         }
         float r = mCorner >= 0 ? mCorner : Math.min(mShape.width(), mShape.height()) / 2f;
         mSampled = mSource != null && mSource.sampling && !BatterySaver.lite(); // MEETUBE(issue #93)
-        boolean live = mNode != null && !mPaused && mSampled && canvas.isHardwareAccelerated()
-                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        boolean live = mNode != null && !mPaused && mSampled && mHost.getAlpha() >= 0.01f
+                && canvas.isHardwareAccelerated() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         mTint.setColor(live || mSource == null || mPaused || !mSampled
                 ? (mTintColor != 0 ? mTintColor : mPage ? PAGE_TINT : TINT) : FALLBACK_TINT);
         if (live) {
@@ -273,9 +289,8 @@ public final class GlassDrawable extends Drawable {
             int w = Math.round(mShape.width());
             int h = Math.round(mShape.height());
             mNode.setPosition(0, 0, w, h);
-            Outline outline = new Outline();
-            outline.setRoundRect(0, 0, w, h, r);
-            mNode.setOutline(outline);
+            mOutline.setRoundRect(0, 0, w, h, r);
+            mNode.setOutline(mOutline);
             Canvas recording = mNode.beginRecording();
             recording.translate(-mRecordedX, -mRecordedY);
             // MEETUBE(issue #250): the source's own ground first, as GlassView does: text on a bare
